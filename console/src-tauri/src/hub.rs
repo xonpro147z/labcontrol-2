@@ -12,6 +12,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{anyhow, bail, Context, Result};
 use lc_core::handshake::{self, Outcome, TeacherSide};
+use base64::engine::general_purpose::STANDARD as B64;
+use base64::Engine;
 use lc_core::proto::{self, AgentInfo, Ctrl, Discover, Policy, Quiz, Status, K_CTRL, K_FILE, K_STREAM, K_THUMB, K_TILES};
 use lc_core::{auth, capture, img, tls, DISCOVER_PORT, PROTO_VERSION, TEACHER_PORT};
 use serde::{Deserialize, Serialize};
@@ -229,10 +231,6 @@ pub struct Hub {
     listen_error: RwLock<String>,
     res_dir: Option<PathBuf>,
     latest: RwLock<Option<UpdateInfo>>,
-    /// Ảnh thu nhỏ / khung hình mới nhất, giao diện đọc qua địa chỉ lcimg://localhost/<loại>/<máy>
-    images: Mutex<HashMap<String, Arc<Vec<u8>>>>,
-    /// Máy đang hiện trên màn hình giáo viên (None = mọi máy); chỉ xin ảnh thu nhỏ của các máy này
-    visible: RwLock<Option<std::collections::HashSet<String>>>,
 }
 
 fn read_json<T: for<'de> Deserialize<'de> + Default>(p: &Path) -> T {
@@ -303,7 +301,6 @@ impl Hub {
             pending: Mutex::new(HashMap::new()), show: Mutex::new(None), policy: RwLock::new(Policy::default()), overrides: RwLock::new(HashMap::new()),
             tasks: Mutex::new(tasks), quiz: Mutex::new(None), file_seq: AtomicU64::new(1), file_meta: Mutex::new(HashMap::new()), conn_seq: AtomicU64::new(1),
             listen_error: RwLock::new(String::new()), res_dir, latest: RwLock::new(None),
-            images: Mutex::new(HashMap::new()), visible: RwLock::new(None),
         }))
     }
 
@@ -724,14 +721,11 @@ impl Hub {
                     return Ok(()); // đã có phiên mới thay thế
                 }
                 match k {
-                    // ảnh giữ nguyên dạng nhị phân; giao diện chỉ nhận thông báo "có ảnh mới" rồi tự tải qua lcimg://
                     K_THUMB => {
-                        self.images.lock().unwrap().insert(format!("thumb/{}", st.id), Arc::new(d));
-                        let _ = self.app.emit("thumb", json!({"id": st.id}));
+                        let _ = self.app.emit("thumb", json!({"id": st.id, "jpeg": B64.encode(&d)}));
                     }
                     K_STREAM => {
-                        self.images.lock().unwrap().insert(format!("frame/{}", st.id), Arc::new(d));
-                        let _ = self.app.emit("frame", json!({"id": st.id}));
+                        let _ = self.app.emit("frame", json!({"id": st.id, "jpeg": B64.encode(&d)}));
                     }
                     K_FILE if d.len() >= 8 => {
                         let fid = u64::from_be_bytes(d[..8].try_into().unwrap());
@@ -821,20 +815,14 @@ impl Hub {
 
     // -------------------------------------------------------------- cập nhật ảnh thu nhỏ định kỳ
     async fn poll(self: Arc<Self>) {
-        use tauri::Manager;
         loop {
             let s = self.settings();
             let list: Vec<Arc<Student>> = self.students.lock().unwrap().values().cloned().collect();
             let thumb = Arc::new(proto::ctrl_bytes(&Ctrl::GetThumb { width: s.thumb_width.clamp(160, 800), quality: 55 }));
             let status = Arc::new(proto::ctrl_bytes(&Ctrl::GetStatus));
-            // cửa sổ giáo viên đang thu nhỏ / ẩn: không xin ảnh thu nhỏ (vẫn hỏi trạng thái)
-            let hidden = self.app.webview_windows().values().next()
-                .map(|w| w.is_minimized().unwrap_or(false) || !w.is_visible().unwrap_or(true)).unwrap_or(false);
-            let visible = self.visible.read().unwrap().clone();
             for st in list {
                 if let Some(tx) = st.tx() {
-                    let shown = visible.as_ref().is_none_or(|v| v.contains(&st.id));
-                    if !hidden && shown && !st.streaming.load(Ordering::Relaxed) {
+                    if !st.streaming.load(Ordering::Relaxed) {
                         let _ = tx.try_send((K_CTRL, thumb.clone()));
                     }
                     let _ = tx.try_send((K_CTRL, status.clone()));
@@ -845,16 +833,6 @@ impl Hub {
     }
 
     // -------------------------------------------------------------- lệnh
-    /// Ảnh cho giao diện (lcimg://localhost/thumb/<máy> hoặc /frame/<máy>)
-    pub fn image(&self, key: &str) -> Option<Arc<Vec<u8>>> {
-        self.images.lock().unwrap().get(key).cloned()
-    }
-
-    /// Giao diện báo các máy đang hiện trên màn hình (None = mọi máy)
-    pub fn set_visible(&self, ids: Option<Vec<String>>) {
-        *self.visible.write().unwrap() = ids.map(|v| v.into_iter().collect());
-    }
-
     /// Mở máy học sinh bằng Wake-on-LAN. Trả về số máy đã gửi lệnh.
     pub fn wake(&self, ids: &[String]) -> Result<usize> {
         let targets: Vec<(String, String, Vec<String>)> = {

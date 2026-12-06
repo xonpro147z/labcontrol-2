@@ -2,6 +2,13 @@
 
 Định dạng theo [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/), đánh số phiên bản theo [SemVer](https://semver.org/lang/vi/).
 
+## [3.5.1] – 2026-12-07
+### Sửa lỗi
+- Bỏ phần "giảm RAM" của 3.5.0 (đường ảnh `lcimg`, chỉ xin ảnh máy đang hiện, mimalloc), quay về cách truyền ảnh của bản 3.3.1/3.4.x
+  đã chạy ổn định. Bản 3.5.0 gặp lỗi trình chiếu và có phòng máy không nhận máy học sinh.
+- Giữ nguyên các tính năng sau 3.3.1: mở máy từ xa (Wake-on-LAN), Tác giả & góp ý, ủng hộ tác giả, khóa chỉ hiện
+  "Máy đã bị giáo viên khóa", mở xem là điều khiển ngay, không hiện chỉ báo "đang xem".
+
 ## [3.5.0] – 2026-11-28
 ### Thêm
 - **Mở máy từ xa (Wake-on-LAN)**: Nguồn ▾ › Mở máy, hoặc chuột phải vào máy đang tắt. Máy học sinh báo địa chỉ MAC khi vào lớp

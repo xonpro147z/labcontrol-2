@@ -64,24 +64,6 @@ export function Classroom({ openSettings, goTasks }: { openSettings: (section: s
   const anyLocked = online.some((s) => s.status?.locked);
   // Wake-on-LAN: máy phải bật sẵn tính năng này trong BIOS và cùng mạng LAN với máy giáo viên
   const wakeUp = (list: Student[]) => run(tr("Đã gửi lệnh mở máy"), () => api.wake(list.map((s) => s.id)));
-  // chỉ xin ảnh thu nhỏ của các máy đang hiện trên màn hình
-  const listKey = list.map((s) => s.id).join(",");
-  useEffect(() => {
-    if (tab === "pending" || view === "list") { api.setVisible([]); return; }
-    const seen = new Set<string>();
-    let t: ReturnType<typeof setTimeout> | undefined;
-    const io = new IntersectionObserver((ents) => {
-      for (const e of ents) {
-        const id = (e.target as HTMLElement).dataset.id!;
-        if (e.isIntersecting) seen.add(id); else seen.delete(id);
-      }
-      clearTimeout(t);
-      t = setTimeout(() => api.setVisible([...seen]), 250);
-    }, { rootMargin: "300px" });
-    document.querySelectorAll<HTMLElement>(".tile[data-id]").forEach((el) => io.observe(el));
-    return () => { io.disconnect(); clearTimeout(t); };
-  }, [listKey, view, tab, size]);
-  useEffect(() => () => { api.setVisible([]); }, []);
   // Khóa ngay, không hỏi lại. Mọi máy đang chọn (hoặc cả lớp) đã khóa thì bấm lần nữa để mở khóa.
   const tgtStudents = chosen.length ? chosen : online;
   const allLocked = tgtStudents.length > 0 && tgtStudents.every((s) => s.status?.locked);
@@ -427,7 +409,7 @@ function Tile({ s, thumb, sel, onClick, onCheck, onOpen, onCtx, onGrab }: {
   const on = s.state === "online";
   const user = s.status?.user || s.info.user;
   return (
-    <div data-id={s.id} className={`tile ${sel ? "sel" : ""} ${on ? "" : "off"}`} onClick={onClick} onDoubleClick={onOpen} onContextMenu={onCtx}
+    <div className={`tile ${sel ? "sel" : ""} ${on ? "" : "off"}`} onClick={onClick} onDoubleClick={onOpen} onContextMenu={onCtx}
          onPointerDown={onGrab}>
       <div className="shot">
         {on && thumb ? <img src={thumb} alt="" draggable={false} /> : <div className="ph">{on ? <div className="spinner" /> : <MonitorOff size={26} />}</div>}
