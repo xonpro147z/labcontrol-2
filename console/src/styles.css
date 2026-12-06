@@ -337,3 +337,9 @@ textarea.input { height: auto; padding: 10px 12px; resize: vertical; line-height
 .author-name { font-size: 20px; font-weight: 700; }
 .donate { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; }
 .donate img { width: 170px; height: auto; border-radius: 12px; background: #fff; padding: 8px; box-shadow: 0 0 0 1px var(--line); }
+
+.exec-out { margin: 6px 0 0; max-height: 220px; overflow: auto; white-space: pre-wrap; word-break: break-all; font-size: 12px; padding: 8px; border-radius: 8px; background: color-mix(in srgb, var(--text) 6%, transparent); }
+.q-imgs { display: flex; flex-wrap: wrap; gap: 8px; }
+.q-img { display: flex; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 10px; box-shadow: 0 0 0 1px var(--line); }
+.q-img img { height: 40px; max-width: 90px; object-fit: contain; border-radius: 6px; }
+.q-prev-img { display: block; max-width: 100%; max-height: 260px; margin: 6px 0; border-radius: 8px; }

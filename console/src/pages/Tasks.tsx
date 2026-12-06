@@ -1,8 +1,25 @@
 import { tr } from "../i18n";
 import { useMemo, useState } from "react";
-import { BookOpen, ClipboardCheck, Download, FolderOpen, Inbox, Play, Square, Trash2 } from "lucide-react";
+import { BookOpen, ClipboardCheck, Download, FolderOpen, ImagePlus, Inbox, Play, Square, Trash2, X } from "lucide-react";
 import { api, clearCollect, useStore, type Quiz, type QuizQuestion } from "../api";
-import { Confirm, Empty, Modal, dateTime, errText, toast } from "../components/ui";
+import { Confirm, Empty, Modal, Switch, dateTime, errText, toast } from "../components/ui";
+
+/** Ảnh câu hỏi: thu nhỏ (tối đa 900×600) và nén JPEG để gửi nhẹ qua mạng; trả về base64 không có tiền tố data: */
+async function imageToJpeg(f: File): Promise<string> {
+  const url = URL.createObjectURL(f);
+  try {
+    const im = await new Promise<HTMLImageElement>((ok, bad) => {
+      const i = new Image(); i.onload = () => ok(i); i.onerror = () => bad(new Error(tr("Không đọc được ảnh này"))); i.src = url;
+    });
+    const k = Math.min(1, 900 / im.naturalWidth, 600 / im.naturalHeight);
+    const c = document.createElement("canvas");
+    c.width = Math.max(1, Math.round(im.naturalWidth * k)); c.height = Math.max(1, Math.round(im.naturalHeight * k));
+    const g = c.getContext("2d")!;
+    g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); // ảnh PNG trong suốt: nền trắng
+    g.drawImage(im, 0, 0, c.width, c.height);
+    return c.toDataURL("image/jpeg", 0.82).split(",")[1];
+  } finally { URL.revokeObjectURL(url); }
+}
 
 const SAMPLE = () => tr("Thủ đô của Việt Nam là?\n*Hà Nội\nHuế\nĐà Nẵng\n\nKết quả của 2 + 3 là?\n4\n*5\n6");
 
@@ -104,13 +121,21 @@ function QuizCard({ online }: { online: string[] }) {
   const [minutes, setMinutes] = useState(15);
   const [src, setSrc] = useState(SAMPLE);
   const [preview, setPreview] = useState(false);
-  const parsed = useMemo(() => parseQuiz(src), [src]);
+  const [imgs, setImgs] = useState<Record<number, string>>({});
+  const [shuffleQ, setShuffleQ] = useState(false);
+  const [shuffleA, setShuffleA] = useState(false);
+  const parsed0 = useMemo(() => parseQuiz(src), [src]);
+  const parsed = useMemo(() => ({ ...parsed0, questions: parsed0.questions.map((q, i) => imgs[i] ? { ...q, image: imgs[i] } : q) }), [parsed0, imgs]);
+  const pickImg = async (i: number, f?: File) => {
+    if (!f) return;
+    try { const b = await imageToJpeg(f); setImgs((x) => ({ ...x, [i]: b })); } catch (e) { toast(errText(e), "error"); }
+  };
   const running = quiz?.running;
 
   const start = async () => {
     if (parsed.errors.length) return toast(parsed.errors[0], "error");
     if (!online.length) return toast(tr("Chưa có máy nào trực tuyến"), "error");
-    const q: Quiz = { id: "", title: title.trim() || tr("Trắc nghiệm"), minutes, questions: parsed.questions };
+    const q: Quiz = { id: "", title: title.trim() || tr("Trắc nghiệm"), minutes, questions: parsed.questions, shuffle_q: shuffleQ, shuffle_a: shuffleA };
     try { const n = await api.quizStart(online, q); toast(tr("Đã phát đề cho {0} máy", n)); } catch (e) { toast(errText(e), "error"); }
   };
 
@@ -136,6 +161,21 @@ function QuizCard({ online }: { online: string[] }) {
             <span className="hint">{tr("Mỗi câu cách nhau một dòng trống. Dòng đầu là câu hỏi, các dòng sau là đáp án; đánh dấu")}{" "}<b>*</b>{" "}{tr("trước đáp án đúng. Thời gian 0 = không giới hạn. Học sinh không thấy đáp án.")}</span>
             {parsed.errors.length > 0 && <div className="err">{parsed.errors.join(" · ")}</div>}
           </div>
+          {parsed.questions.length > 0 && <div className="field"><label>{tr("Ảnh minh họa (không bắt buộc)")}</label>
+            <div className="q-imgs">{parsed.questions.map((q, i) => <div key={i} className="q-img">
+              <span className="small" title={q.q}>{tr("Câu")}{" "}{i + 1}</span>
+              {imgs[i] ? <>
+                <img src={`data:image/jpeg;base64,${imgs[i]}`} alt="" />
+                <button className="btn sm ghost" title={tr("Bỏ ảnh")} onClick={() => setImgs((x) => { const n = { ...x }; delete n[i]; return n; })}><X size={13} /></button>
+              </> : <label className="btn sm"><ImagePlus size={13} />{tr("Thêm ảnh")}
+                <input type="file" accept="image/*" style={{ display: "none" }} onChange={(e) => { pickImg(i, e.target.files?.[0]); e.target.value = ""; }} /></label>}
+            </div>)}</div>
+            <span className="hint">{tr("Ảnh gắn theo số thứ tự câu: thêm / xóa câu ở giữa thì kiểm tra lại ảnh.")}</span></div>}
+          <div className="row wrap">
+            <Switch checked={shuffleQ} onChange={setShuffleQ} label={tr("Trộn thứ tự câu hỏi")} />
+            <Switch checked={shuffleA} onChange={setShuffleA} label={tr("Trộn thứ tự đáp án")} />
+          </div>
+          {(shuffleQ || shuffleA) && <span className="hint">{tr("Mỗi máy nhận một đề trộn riêng; máy giáo viên tự chấm theo đề gốc.")}</span>}
           <div className="row">
             <span className="small muted">{parsed.questions.length}{" "}{tr("câu")}</span>
             <button className="btn right" onClick={() => setPreview(true)}>{tr("Xem trước")}</button>
@@ -145,6 +185,7 @@ function QuizCard({ online }: { online: string[] }) {
       </div>
       {preview && <Modal title={title} onClose={() => setPreview(false)} wide>
         {parsed.questions.map((q, i) => <div className="q-prev" key={i}><b>{tr("Câu")}{" "}{i + 1}. {q.q}</b>
+          {q.image && <img className="q-prev-img" src={`data:image/jpeg;base64,${q.image}`} alt="" />}
           <ol type="A">{q.options.map((o, j) => <li key={j} className={q.answer === j ? "ok" : ""}>{o}</li>)}</ol></div>)}
       </Modal>}
     </div>

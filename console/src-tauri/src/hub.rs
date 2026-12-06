@@ -61,6 +61,8 @@ pub struct Settings {
     pub app_list: Vec<String>,
     /// Ứng dụng hay mở trên máy học sinh (tên hoặc đường dẫn)
     pub run_list: Vec<String>,
+    /// Trang web cho phép khi bật "chỉ cho phép" (danh sách trắng)
+    pub allow_list: Vec<String>,
     pub dark: bool,
     /// Hiệu ứng kính trong suốt (tắt nếu máy giáo viên yếu)
     pub glass: bool,
@@ -92,6 +94,7 @@ impl Default for Settings {
             app_list: ["zalo.exe", "telegram.exe", "discord.exe", "chrome.exe", "msedge.exe", "firefox.exe"]
                 .iter().map(|s| s.to_string()).collect(),
             run_list: vec![],
+            allow_list: ["scratch.mit.edu", "code.org", "studio.code.org"].iter().map(|s| s.to_string()).collect(),
             dark: false, glass: true, lang: "vi".into(), theme_mode: String::new(), accent: "#0a9d94".into(),
             wallpaper: "aurora".into(), glass_level: 60, font_scale: 100, radius: "normal".into(), seat_cols: 6,
         }
@@ -167,7 +170,14 @@ pub struct Task {
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct QuizResult {
+    /// đáp án theo thứ tự câu gốc
     pub answers: Vec<i32>,
+    /// thứ tự câu máy này thấy: câu thứ k trên máy = câu gốc order[k] (trống = không trộn)
+    #[serde(default)]
+    pub order: Vec<usize>,
+    /// đáp án thứ j của câu thứ k trên máy = đáp án gốc opts[k][j]
+    #[serde(default)]
+    pub opts: Vec<Vec<usize>>,
     pub done: bool,
     pub correct: u32,
     pub user: String,
@@ -227,6 +237,10 @@ pub struct Hub {
     file_seq: AtomicU64,
     /// mã file đang gửi -> (đợt gửi, tên file)
     file_meta: Mutex<HashMap<u64, (u64, String)>>,
+    /// file cài phần mềm đang gửi: mã file -> (mã lượt chạy lệnh, dòng lệnh cài có {file})
+    installs: Mutex<HashMap<u64, (u64, String)>>,
+    /// thời điểm ký lệnh gần nhất (lệnh sau luôn có ts lớn hơn, Helper từ chối lệnh cũ)
+    sign_ts: AtomicU64,
     conn_seq: AtomicU64,
     listen_error: RwLock<String>,
     res_dir: Option<PathBuf>,
@@ -299,7 +313,7 @@ impl Hub {
             app, dir, out_dir, key, fp, acceptor: tokio_rustls::TlsAcceptor::from(srv),
             settings: RwLock::new(settings), students: Mutex::new(students), machines: Mutex::new(machines),
             pending: Mutex::new(HashMap::new()), show: Mutex::new(None), policy: RwLock::new(Policy::default()), overrides: RwLock::new(HashMap::new()),
-            tasks: Mutex::new(tasks), quiz: Mutex::new(None), file_seq: AtomicU64::new(1), file_meta: Mutex::new(HashMap::new()), conn_seq: AtomicU64::new(1),
+            tasks: Mutex::new(tasks), quiz: Mutex::new(None), file_seq: AtomicU64::new(1), file_meta: Mutex::new(HashMap::new()), installs: Mutex::new(HashMap::new()), sign_ts: AtomicU64::new(0), conn_seq: AtomicU64::new(1),
             listen_error: RwLock::new(String::new()), res_dir, latest: RwLock::new(None),
         }))
     }
@@ -695,7 +709,7 @@ impl Hub {
         let _ = tx.try_send((K_CTRL, Arc::new(proto::ctrl_bytes(&self.signed_policy(&pol)))));
         if let Some(q) = self.quiz.lock().unwrap().as_ref().filter(|q| q.running && q.results.contains_key(&st.id)) {
             if !q.results[&st.id].done {
-                let _ = tx.try_send((K_CTRL, Arc::new(proto::ctrl_bytes(&Ctrl::QuizStart { quiz: strip(&q.quiz) }))));
+                let _ = tx.try_send((K_CTRL, Arc::new(proto::ctrl_bytes(&Ctrl::QuizStart { quiz: personal(&q.quiz, &q.results[&st.id]) }))));
             }
         }
 
@@ -752,9 +766,15 @@ impl Hub {
                             let _ = self.app.emit("status", json!({"id": st.id, "status": status}));
                         }
                         Ctrl::FileDone { id, ok, path, error } => {
+                            if self.install_ready(&st, id, ok, &path, &error) {
+                                continue;
+                            }
                             let (batch, name) = self.file_meta.lock().unwrap().remove(&id).unwrap_or((0, path.clone()));
                             let _ = self.app.emit("file_done", json!({"batch": batch, "student": st.id, "name": name, "ok": ok,
                                                                        "path": path, "error": error}));
+                        }
+                        Ctrl::ExecResult { id, ok, code, output } => {
+                            let _ = self.app.emit("exec_result", json!({"id": id, "student": st.id, "ok": ok, "code": code, "output": output}));
                         }
                         Ctrl::Notice { text } => {
                             let name = st.info.read().unwrap().name.clone();
@@ -961,6 +981,95 @@ impl Hub {
     }
 
     // -------------------------------------------------------------- giới hạn (chặn web, ứng dụng, chế độ thi)
+    /// ts tăng dần cho các lệnh ký (Helper từ chối lệnh có ts không lớn hơn lệnh trước)
+    fn next_ts(&self) -> u64 {
+        let now = now_ms();
+        let prev = self.sign_ts.fetch_max(now, Ordering::SeqCst);
+        if prev >= now { self.sign_ts.fetch_add(1, Ordering::SeqCst) + 1 } else { now }
+    }
+
+    /// Chạy lệnh trên các máy. Trả về mã lượt để giao diện gom kết quả.
+    pub fn exec(&self, ids: &[String], cmd: &str, admin: bool) -> Result<u64> {
+        let cmd = cmd.trim();
+        if cmd.is_empty() {
+            bail!("{}", l!("Chưa nhập lệnh", "No command entered"));
+        }
+        let id = self.file_seq.fetch_add(1, Ordering::Relaxed);
+        let ts = self.next_ts();
+        let sig = if admin { auth::sign_policy(&self.key, &auth::exec_message(cmd), ts) } else { String::new() };
+        if self.send_ctrl(ids, &Ctrl::Exec { id, cmd: cmd.into(), admin, ts, sig }) == 0 {
+            bail!("{}", l!("Không có máy nào đang trực tuyến trong các máy đã chọn", "None of the selected computers is online"));
+        }
+        Ok(id)
+    }
+
+    /// Gửi file cài đặt rồi chạy `tpl` (có "{file}" là đường dẫn file trên máy học sinh) bằng quyền quản trị
+    pub fn install(self: &Arc<Self>, ids: Vec<String>, path: String, tpl: String) -> Result<u64> {
+        let p = PathBuf::from(&path);
+        let name = p.file_name().map(|n| n.to_string_lossy().to_string()).ok_or_else(|| anyhow!("{}", l!("File không hợp lệ", "Invalid file")))?;
+        if !tpl.contains("{file}") {
+            bail!("{}", l!("Lệnh cài cần có {{file}} (chỗ đặt đường dẫn file cài)", "The install command needs {{file}} (the installer path)"));
+        }
+        let targets: Vec<Arc<Student>> = {
+            let map = self.students.lock().unwrap();
+            ids.iter().filter_map(|i| map.get(i).cloned()).filter(|s| s.online.load(Ordering::Relaxed)).collect()
+        };
+        if targets.is_empty() {
+            bail!("{}", l!("Không có máy nào đang trực tuyến trong các máy đã chọn", "None of the selected computers is online"));
+        }
+        let batch = self.file_seq.fetch_add(1, Ordering::Relaxed);
+        for st in targets {
+            let fid = self.file_seq.fetch_add(1, Ordering::Relaxed);
+            self.installs.lock().unwrap().insert(fid, (batch, tpl.clone()));
+            let (me, p, name) = (self.clone(), p.clone(), name.clone());
+            tauri::async_runtime::spawn(async move {
+                if let Err(e) = me.send_one(&st, &p, &format!("CaiDat/{name}"), fid).await {
+                    me.installs.lock().unwrap().remove(&fid);
+                    let _ = me.app.emit("exec_result", json!({"id": batch, "student": st.id, "ok": false, "code": -1,
+                                                               "output": l!("Không gửi được file cài: {e:#}", "Cannot send the installer: {e:#}")}));
+                }
+            });
+        }
+        Ok(batch)
+    }
+
+    /// File cài đã tới máy học sinh: chạy lệnh cài
+    fn install_ready(&self, st: &Student, fid: u64, ok: bool, path: &str, error: &str) -> bool {
+        let Some((batch, tpl)) = self.installs.lock().unwrap().remove(&fid) else { return false };
+        if !ok {
+            let _ = self.app.emit("exec_result", json!({"id": batch, "student": st.id, "ok": false, "code": -1, "output": error}));
+            return true;
+        }
+        let quoted = if Self::platform_of(&st.info.read().unwrap()) == "windows" { format!("\"{path}\"") } else { format!("'{}'", path.replace('\'', "'\\''")) };
+        let cmd = tpl.replace("{file}", &quoted);
+        let ts = self.next_ts();
+        let sig = auth::sign_policy(&self.key, &auth::exec_message(&cmd), ts);
+        self.send_ctrl(&[st.id.clone()], &Ctrl::Exec { id: batch, cmd, admin: true, ts, sig });
+        true
+    }
+
+    /// Đóng băng / mở băng tài khoản học sinh đang đăng nhập trên các máy. Trả về số máy đã gửi.
+    pub fn freeze(&self, ids: &[String], on: bool) -> Result<usize> {
+        let list: Vec<(String, String)> = {
+            let map = self.students.lock().unwrap();
+            ids.iter().filter_map(|i| map.get(i)).filter(|s| s.online.load(Ordering::Relaxed)).map(|s| {
+                let user = s.status.read().unwrap().as_ref().map(|x| x.user.clone()).filter(|u| !u.is_empty())
+                    .unwrap_or_else(|| s.info.read().unwrap().user.clone());
+                (s.id.clone(), user)
+            }).collect()
+        };
+        let mut n = 0;
+        for (id, user) in list.into_iter().filter(|(_, u)| !u.is_empty()) {
+            let ts = self.next_ts();
+            let sig = auth::sign_policy(&self.key, &auth::freeze_message(on, &user), ts);
+            n += self.send_ctrl(&[id], &Ctrl::Freeze { on, user, ts, sig });
+        }
+        if n == 0 {
+            bail!("{}", l!("Không có máy nào đang trực tuyến có học sinh đăng nhập", "No online computer has a signed-in student"));
+        }
+        Ok(n)
+    }
+
     fn signed_policy(&self, p: &Policy) -> Ctrl {
         let ts = now_ms();
         let sig = auth::sign_policy(&self.key, &serde_json::to_string(p).unwrap_or_default(), ts);
@@ -1116,19 +1225,33 @@ impl Hub {
         }
         quiz.id = format!("tn{}", now_ms());
         let map = self.students.lock().unwrap();
+        let mut seed = now_ms();
         let results = ids.iter().filter_map(|id| map.get(id)).filter(|s| s.online.load(Ordering::Relaxed)).map(|s| {
             let i = s.info.read().unwrap();
-            (s.id.clone(), QuizResult { answers: vec![-1; quiz.questions.len()], name: i.name.clone(), user: i.user.clone(), ..Default::default() })
+            let n = quiz.questions.len();
+            let mut order: Vec<usize> = (0..n).collect();
+            if quiz.shuffle_q {
+                shuffle(&mut order, &mut seed);
+            }
+            let opts = if quiz.shuffle_a {
+                order.iter().map(|&q| { let mut o: Vec<usize> = (0..quiz.questions[q].options.len()).collect(); shuffle(&mut o, &mut seed); o }).collect()
+            } else {
+                vec![]
+            };
+            if !quiz.shuffle_q && !quiz.shuffle_a {
+                order.clear();
+            }
+            (s.id.clone(), QuizResult { answers: vec![-1; n], order, opts, name: i.name.clone(), user: i.user.clone(), ..Default::default() })
         }).collect::<HashMap<_, _>>();
         drop(map);
         if results.is_empty() {
             bail!("{}", l!("Không có máy nào đang trực tuyến trong các máy đã chọn", "None of the selected computers is online"));
         }
-        let targets: Vec<String> = results.keys().cloned().collect();
         let run = QuizRun { quiz: quiz.clone(), started: now_ms(), running: true, results };
         *self.quiz.lock().unwrap() = Some(run.clone());
         let _ = self.app.emit("quiz", &run);
-        Ok(self.send_ctrl(&targets, &Ctrl::QuizStart { quiz: strip(&quiz) }))
+        // mỗi máy một đề (đã trộn theo hoán vị riêng)
+        Ok(run.results.iter().map(|(id, r)| self.send_ctrl(&[id.clone()], &Ctrl::QuizStart { quiz: personal(&quiz, r) })).sum())
     }
 
     pub fn quiz_stop(&self) {
@@ -1146,6 +1269,10 @@ impl Hub {
     fn quiz_answer(&self, st: &Student, id: &str, answers: Vec<i32>, user: String, done: bool) {
         let mut q = self.quiz.lock().unwrap();
         let Some(run) = q.as_mut().filter(|q| q.quiz.id == id) else { return };
+        let answers = match run.results.get(&st.id) {
+            Some(r) => unshuffle(r, &answers, run.quiz.questions.len()),
+            None => answers,
+        };
         let correct = run.quiz.questions.iter().zip(&answers)
             .filter(|(q, a)| q.answer.map(|x| x as i32) == Some(**a)).count() as u32;
         let r = run.results.entry(st.id.clone()).or_default();
@@ -1352,6 +1479,47 @@ fn expand_paths(paths: &[String]) -> Result<Vec<(PathBuf, String, u64)>> {
 }
 
 /// Bỏ đáp án trước khi gửi đề xuống máy học sinh
+/// Đề riêng của một máy: trộn theo hoán vị đã lưu, bỏ đáp án
+fn personal(q: &Quiz, r: &QuizResult) -> Quiz {
+    let mut out = strip(q);
+    if !r.order.is_empty() {
+        out.questions = r.order.iter().enumerate().map(|(k, &qi)| {
+            let mut x = out.questions[qi].clone();
+            if let Some(o) = r.opts.get(k) {
+                x.options = o.iter().map(|&j| q.questions[qi].options[j].clone()).collect();
+            }
+            x
+        }).collect();
+    }
+    out
+}
+
+/// Đáp án máy gửi (theo thứ tự trên máy) -> theo thứ tự câu và đáp án gốc
+fn unshuffle(r: &QuizResult, answers: &[i32], n: usize) -> Vec<i32> {
+    if r.order.is_empty() {
+        return answers.to_vec();
+    }
+    let mut out = vec![-1; n];
+    for (k, &a) in answers.iter().enumerate() {
+        let Some(&qi) = r.order.get(k) else { continue };
+        out[qi] = match r.opts.get(k) {
+            Some(o) if a >= 0 => o.get(a as usize).map(|&j| j as i32).unwrap_or(-1),
+            _ => a,
+        };
+    }
+    out
+}
+
+/// Trộn ngẫu nhiên (xorshift, đủ cho xáo đề; không dùng cho bảo mật)
+fn shuffle(v: &mut [usize], seed: &mut u64) {
+    for i in (1..v.len()).rev() {
+        *seed ^= *seed << 13;
+        *seed ^= *seed >> 7;
+        *seed ^= *seed << 17;
+        v.swap(i, (*seed % (i as u64 + 1)) as usize);
+    }
+}
+
 fn strip(q: &Quiz) -> Quiz {
     let mut q = q.clone();
     for x in &mut q.questions {
@@ -1426,6 +1594,26 @@ fn natural(s: &str) -> Vec<(u8, u64, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn quiz_shuffle_roundtrip() {
+        let q = Quiz { questions: (0..5).map(|i| lc_core::proto::QuizQuestion { q: format!("c{i}"), options: vec!["a".into(), "b".into(), "c".into()],
+                                                                                  answer: Some(i % 3), ..Default::default() }).collect(),
+                       shuffle_q: true, shuffle_a: true, ..Default::default() };
+        let mut seed = 12345u64;
+        let mut order: Vec<usize> = (0..5).collect();
+        shuffle(&mut order, &mut seed);
+        let opts: Vec<Vec<usize>> = order.iter().map(|_| { let mut o = vec![0, 1, 2]; shuffle(&mut o, &mut seed); o }).collect();
+        let r = QuizResult { order, opts, ..Default::default() };
+        let p = personal(&q, &r);
+        assert!(p.questions.iter().all(|x| x.answer.is_none()));
+        // học sinh chọn đúng hết trên đề đã trộn
+        let shown: Vec<i32> = p.questions.iter().enumerate().map(|(k, x)| {
+            let qi = r.order[k];
+            x.options.iter().position(|o| *o == q.questions[qi].options[q.questions[qi].answer.unwrap()]).unwrap() as i32
+        }).collect();
+        let back = unshuffle(&r, &shown, 5);
+        assert_eq!(back, q.questions.iter().map(|x| x.answer.unwrap() as i32).collect::<Vec<_>>());
+    }
     #[test]
     fn expand_folder() {
         let d = std::env::temp_dir().join(format!("lc-exp-{}", std::process::id()));

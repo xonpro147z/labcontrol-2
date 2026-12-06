@@ -2,6 +2,15 @@
 
 Định dạng theo [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/), đánh số phiên bản theo [SemVer](https://semver.org/lang/vi/).
 
+## [3.6.0] – 2026-12-07
+### Thêm
+- **Đóng băng tài khoản học sinh (mức 1)**, Windows và Linux: mỗi lần bật máy, tài khoản học sinh trở về bản mẫu; giữ thư mục BaiLam, TuGiaoVien.
+  Nguồn ▾ › Đóng băng / Mở băng, hoặc chuột phải vào máy. Helper làm việc này lúc khởi động (Linux: trước màn hình đăng nhập).
+- **Chạy lệnh** và **cài phần mềm** trên nhiều máy cùng lúc (Mở ứng dụng ▾), có quyền quản trị qua Helper, xem kết quả từng máy.
+- **Danh sách trắng web**: Chặn web ▾ › Chỉ cho phép các trang chọn (Chrome, Edge, Brave, Chromium, Firefox).
+- Trắc nghiệm: **ảnh minh họa** cho câu hỏi; **trộn câu hỏi / đáp án** riêng cho từng máy.
+- Cần cập nhật máy học sinh lên 3.6.0 (nút **Cập nhật**) để dùng các tính năng mới.
+
 ## [3.5.1] – 2026-12-07
 ### Sửa lỗi
 - Bỏ phần "giảm RAM" của 3.5.0 (đường ảnh `lcimg`, chỉ xin ảnh máy đang hiện, mimalloc), quay về cách truyền ảnh của bản 3.3.1/3.4.x

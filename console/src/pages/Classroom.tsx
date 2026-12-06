@@ -3,19 +3,20 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AppWindow, Ban, BookOpen, Cast, ChevronDown, ClipboardCheck, Eye, FileUp, Globe, KeyRound, LayoutGrid, List,
   Lock, MessageSquare, MonitorOff, MousePointer2, Pencil, Power, Search, ShieldAlert, ShieldCheck, ShieldOff, Trash2,
-  Unlock, UserX, Wand2, WifiOff, X, Armchair, Rocket, Download, RefreshCw, FolderUp, UserCog, VolumeX, Volume2, Sunrise,
+  Unlock, UserX, Wand2, WifiOff, X, Armchair, Rocket, Download, RefreshCw, FolderUp, UserCog, VolumeX, Volume2, Sunrise, Terminal, PackagePlus, Snowflake, Sun,
 } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { api, displayName, NO_POLICY, useStore, type Policy, type Student } from "../api";
+import { api, displayName, NO_POLICY, onExecResult, useStore, type ExecResult, type Policy, type Student } from "../api";
 import { Confirm, Empty, Menu, Modal, Switch, errText, time, toast } from "../components/ui";
 import { Viewer } from "./Viewer";
 
 type Tab = "all" | "online" | "offline" | "pending";
 type View = "grid" | "plan" | "list";
-type MenuKind = "show" | "web" | "apps" | "power" | "ctx" | "send";
+type MenuKind = "show" | "web" | "apps" | "power" | "ctx" | "send" | "run";
 type Dlg =
-  | { k: "message" } | { k: "url" } | { k: "run" } | { k: "assign" } | { k: "close" } | { k: "rename"; s: Student }
+  | { k: "message" } | { k: "url" } | { k: "run" } | { k: "exec" } | { k: "install"; path: string }
+  | { k: "results"; id: number; label: string; ids: string[] } | { k: "assign" } | { k: "close" } | { k: "rename"; s: Student }
   | { k: "confirm"; title: string; text: ReactNode; danger?: boolean; ok: string; run: () => Promise<unknown> | void };
 
 function natural(a: string, b: string) {
@@ -63,6 +64,16 @@ export function Classroom({ openSettings, goTasks }: { openSettings: (section: s
   const targetNote = chosen.length ? tr("Áp dụng cho {0} máy đã chọn", chosen.length) : tr("Áp dụng cho cả lớp ({0} máy)", online.length);
   const anyLocked = online.some((s) => s.status?.locked);
   // Wake-on-LAN: máy phải bật sẵn tính năng này trong BIOS và cùng mạng LAN với máy giáo viên
+  const askFreeze = (ids: string[], on: boolean) => setDlg({
+    k: "confirm", title: on ? tr("Đóng băng tài khoản học sinh?") : tr("Mở băng?"), ok: on ? tr("Đóng băng") : tr("Mở băng"),
+    text: on ? <>{tr("Tài khoản đang đăng nhập trên {0} máy sẽ được chụp lại làm bản mẫu ở lần khởi động lại tới. Từ đó, mỗi lần bật máy, tài khoản trở về đúng như bản mẫu (hình nền, biểu tượng, file linh tinh...). Thư mục BaiLam và TuGiaoVien được giữ nguyên.", ids.length)}<br /><br />
+      {tr("Hãy dọn tài khoản cho gọn trước khi đóng băng. Không áp dụng cho tài khoản quản trị (root, Administrator). Cần dịch vụ Helper.")}</>
+      : tr("Tài khoản học sinh trên {0} máy sẽ không bị trả về bản mẫu nữa (ví dụ để cài thêm phần mềm, đổi cài đặt). Đóng băng lại thì bản mẫu mới được chụp ở lần khởi động sau.", ids.length),
+    run: async () => { const n = await api.freeze(ids, on); toast(on ? tr("Đã gửi lệnh đóng băng tới {0} máy", n) : tr("Đã gửi lệnh mở băng tới {0} máy", n)); },
+  });
+  const startExec = async (label: string, ids: string[], f: () => Promise<number>) => {
+    try { const id = await f(); setDlg({ k: "results", id, label, ids }); } catch (e) { toast(errText(e), "error"); }
+  };
   const wakeUp = (list: Student[]) => run(tr("Đã gửi lệnh mở máy"), () => api.wake(list.map((s) => s.id)));
   // Khóa ngay, không hỏi lại. Mọi máy đang chọn (hoặc cả lớp) đã khóa thì bấm lần nữa để mở khóa.
   const tgtStudents = chosen.length ? chosen : online;
@@ -181,6 +192,7 @@ export function Classroom({ openSettings, goTasks }: { openSettings: (section: s
         {showing && <button className="chip ok" onClick={() => api.stopShow()}><Cast size={13} />{tr("Đang trình chiếu · Dừng")}</button>}
         {policy.exam && <span className="chip warn"><ShieldAlert size={13} />{tr("Chế độ thi")}</span>}
         {policy.block_web.length > 0 && <span className="chip warn"><Globe size={13} />{tr("Chặn {0} trang web", policy.block_web.length)}</span>}
+        {(policy.allow_web?.length ?? 0) > 0 && <span className="chip warn"><Globe size={13} />{tr("Chỉ cho phép {0} trang web", policy.allow_web!.length)}</span>}
         {(policy.block_tools || policy.block_apps.length > 0) && !policy.exam && <span className="chip warn"><AppWindow size={13} />{tr("Chặn ứng dụng")}</span>}
         {policy.mute && <span className="chip warn"><VolumeX size={13} />{tr("Đã tắt tiếng")}</span>}
         {nOverride > 0 && <span className="chip" title={tr("Chuột phải vào máy › Dùng giới hạn chung của lớp")}><UserCog size={13} />{tr("{0} máy có giới hạn riêng", nOverride)}</span>}
@@ -196,12 +208,12 @@ export function Classroom({ openSettings, goTasks }: { openSettings: (section: s
         {tool(<MessageSquare size={18} />, tr("Tin nhắn"), () => needOnline() && setDlg({ k: "message" }))}
         {tool(<FileUp size={18} />, tr("Gửi file"), openMenu("send"), { caret: true })}
         {tool(<Globe size={18} />, tr("Mở web"), () => needOnline() && setDlg({ k: "url" }))}
-        {tool(<Rocket size={18} />, tr("Mở ứng dụng"), () => needOnline() && setDlg({ k: "run" }))}
+        {tool(<Rocket size={18} />, tr("Mở ứng dụng"), openMenu("run"), { caret: true })}
         <div className="sep" />
         {tool(<BookOpen size={18} />, tr("Bài tập"), () => needOnline() && setDlg({ k: "assign" }))}
         {tool(<ClipboardCheck size={18} />, tr("Trắc nghiệm"), goTasks)}
         <div className="sep" />
-        {tool(<Ban size={18} />, tr("Chặn web"), openMenu("web"), { on: curPol.block_web.length > 0, tone: "warn", caret: true })}
+        {tool(<Ban size={18} />, tr("Chặn web"), openMenu("web"), { on: curPol.block_web.length > 0 || (curPol.allow_web?.length ?? 0) > 0, tone: "warn", caret: true })}
         {tool(<AppWindow size={18} />, tr("Chặn ứng dụng"), openMenu("apps"), { on: curPol.block_tools || curPol.block_apps.length > 0, tone: "warn", caret: true })}
         {tool(<X size={18} />, tr("Đóng ứng dụng"), () => needOnline() && setDlg({ k: "close" }))}
         {tool(<ShieldAlert size={18} />, tr("Chế độ thi"), () => setDlg({
@@ -300,11 +312,22 @@ export function Classroom({ openSettings, goTasks }: { openSettings: (section: s
         <button onClick={() => { setMenu(null); if (needOnline()) run(tr("Đang trình chiếu trong cửa sổ"), () => api.startShow(targets, false)); }}><AppWindow size={16} />{tr("Trong cửa sổ")}</button>
         {showing && <><hr /><button className="danger" onClick={() => { setMenu(null); api.stopShow(); }}><MonitorOff size={16} />{tr("Dừng trình chiếu")}</button></>}
       </Menu>}
-      {menu?.k === "web" && <WebMenu anchor={menu.a} onClose={() => setMenu(null)} policy={curPol} scope={scopeLabel} list={settings?.web_list ?? []}
-                                     apply={(p) => setPol(p, p.block_web.length ? tr("Đang chặn {0} trang web", p.block_web.length) : tr("Đã bỏ chặn web"))}
+      {menu?.k === "web" && <WebMenu anchor={menu.a} onClose={() => setMenu(null)} policy={curPol} scope={scopeLabel} list={settings?.web_list ?? []} allowList={settings?.allow_list ?? []}
+                                     apply={(p) => setPol(p, p.allow_web?.length ? tr("Chỉ cho phép {0} trang web", p.allow_web.length) : p.block_web.length ? tr("Đang chặn {0} trang web", p.block_web.length) : tr("Đã bỏ chặn web"))}
                                      edit={() => { setMenu(null); openSettings("lists"); }} />}
       {menu?.k === "apps" && <AppsMenu anchor={menu.a} onClose={() => setMenu(null)} policy={curPol} scope={scopeLabel} list={settings?.app_list ?? []}
                                        apply={(p) => setPol(p, tr("Đã cập nhật chặn ứng dụng"))} edit={() => { setMenu(null); openSettings("lists"); }} />}
+      {menu?.k === "run" && <Menu anchor={menu.a} onClose={() => setMenu(null)}>
+        <button onClick={() => { setMenu(null); if (needOnline()) setDlg({ k: "run" }); }}><Rocket size={16} />{tr("Mở ứng dụng…")}</button>
+        <button onClick={() => { setMenu(null); if (needOnline()) setDlg({ k: "exec" }); }}><Terminal size={16} />{tr("Chạy lệnh…")}</button>
+        <button onClick={async () => {
+          setMenu(null);
+          if (!needOnline()) return;
+          const f = await open({ multiple: false, title: tr("Chọn file cài đặt (.exe, .msi cho Windows; .deb, .sh cho Linux)") });
+          if (f) setDlg({ k: "install", path: String(f) });
+        }}><PackagePlus size={16} />{tr("Cài phần mềm…")}</button>
+        <hr /><div className="mh">{targetNote}</div>
+      </Menu>}
       {menu?.k === "power" && <Menu anchor={menu.a} onClose={() => setMenu(null)}>
         {(() => {
           // mở máy: máy ngoại tuyến đang chọn, không chọn thì mọi máy ngoại tuyến
@@ -312,6 +335,9 @@ export function Classroom({ openSettings, goTasks }: { openSettings: (section: s
           return <button disabled={!off.length} onClick={() => { setMenu(null); wakeUp(off); }}>
             <Sunrise size={16} />{off.length ? tr("Mở máy ({0} máy đang tắt)", off.length) : tr("Mở máy (không có máy nào đang tắt)")}</button>;
         })()}
+        <hr />
+        <button onClick={() => { setMenu(null); if (needOnline()) askFreeze(targets, true); }}><Snowflake size={16} />{tr("Đóng băng tài khoản học sinh…")}</button>
+        <button onClick={() => { setMenu(null); if (needOnline()) askFreeze(targets, false); }}><Sun size={16} />{tr("Mở băng")}</button>
         <hr />
         {([["shutdown", tr("Tắt máy")], ["restart", tr("Khởi động lại")], ["logoff", tr("Đăng xuất")]] as const).map(([a, l]) => (
           <button key={a} onClick={() => { setMenu(null); if (needOnline()) setDlg({ k: "confirm", title: `${l}?`, danger: true, ok: l,
@@ -331,6 +357,10 @@ export function Classroom({ openSettings, goTasks }: { openSettings: (section: s
             <button onClick={() => { setMenu(null); setSel(new Set(id)); setDlg({ k: "message" }); }}><MessageSquare size={16} />{tr("Gửi tin nhắn")}</button>
             <button onClick={() => { setMenu(null); setSel(new Set(id)); setDlg({ k: "url" }); }}><Globe size={16} />{tr("Mở trang web…")}</button>
             <button onClick={() => { setMenu(null); setSel(new Set(id)); setDlg({ k: "run" }); }}><Rocket size={16} />{tr("Mở ứng dụng…")}</button>
+            <button onClick={() => { setMenu(null); setSel(new Set(id)); setDlg({ k: "exec" }); }}><Terminal size={16} />{tr("Chạy lệnh…")}</button>
+            {s.status?.freeze
+              ? <button onClick={() => { setMenu(null); askFreeze(id, false); }}><Sun size={16} />{tr("Mở băng")}</button>
+              : <button onClick={() => { setMenu(null); askFreeze(id, true); }}><Snowflake size={16} />{tr("Đóng băng tài khoản…")}</button>}
           </>}
           {on && s.info.version !== st.version && <button onClick={() => { setMenu(null); askUpdate([s]); }}><RefreshCw size={16} />{tr("Cập nhật phần mềm (")}{s.info.version || "?"} → {st.version})</button>}
           {on && (() => {
@@ -339,7 +369,7 @@ export function Classroom({ openSettings, goTasks }: { openSettings: (section: s
             const one = (np: Policy, label: string) => { setMenu(null); run(label, () => api.setPolicy(np, [s.id])); };
             const n = displayName(s);
             const items = [
-              p.block_web.length > 0 && <button key="w" onClick={() => one({ ...p, block_web: [] }, tr("Đã mở web cho {0}", n))}><Globe size={16} />{tr("Mở web cho máy này")}</button>,
+              (p.block_web.length > 0 || (p.allow_web?.length ?? 0) > 0) && <button key="w" onClick={() => one({ ...p, block_web: [], allow_web: [] }, tr("Đã mở web cho {0}", n))}><Globe size={16} />{tr("Mở web cho máy này")}</button>,
               (p.block_apps.length > 0 || p.block_tools) && !p.exam && <button key="a" onClick={() => one({ ...p, block_apps: [], block_tools: false }, tr("Đã bỏ chặn ứng dụng cho {0}", n))}><AppWindow size={16} />{tr("Bỏ chặn ứng dụng cho máy này")}</button>,
               p.mute && <button key="m" onClick={() => one({ ...p, mute: false }, tr("Đã bật tiếng cho {0}", n))}><Volume2 size={16} />{tr("Bật tiếng cho máy này")}</button>,
               p.exam && <button key="e" onClick={() => one({ ...p, exam: false }, tr("Đã tắt chế độ thi cho {0}", n))}><ShieldAlert size={16} />{tr("Tắt chế độ thi cho máy này")}</button>,
@@ -366,6 +396,11 @@ export function Classroom({ openSettings, goTasks }: { openSettings: (section: s
           const url = /^https?:\/\//.test(t) ? t : `https://${t}`;
           return run(tr("Đã mở trang web"), () => api.send(targets, { t: "open_url", url }));
         }} />}
+      {dlg?.k === "exec" && <ExecDialog note={targetNote} oses={online.filter((s) => targets.includes(s.id)).map((s) => s.info.os)}
+        onClose={() => setDlg(null)} onOk={(cmd, admin) => startExec(cmd, targets, () => api.exec(targets, cmd, admin))} />}
+      {dlg?.k === "install" && <InstallDialog path={dlg.path} students={online.filter((s) => targets.includes(s.id))} onClose={() => setDlg(null)}
+        onOk={(ids, tpl) => startExec(dlg.path.split(/[\\/]/).pop()!, ids, () => api.install(ids, dlg.path, tpl))} />}
+      {dlg?.k === "results" && <ExecResults id={dlg.id} label={dlg.label} ids={dlg.ids} onClose={() => setDlg(null)} />}
       {dlg?.k === "run" && <RunAppDialog note={targetNote} custom={settings?.run_list ?? []}
         oses={online.filter((s) => targets.includes(s.id)).map((s) => s.info.os)}
         onClose={() => setDlg(null)} onEdit={() => { setDlg(null); openSettings("lists"); }}
@@ -396,9 +431,10 @@ function Flags({ s }: { s: Student }) {
     {t.showing && <span className="flag pri" title={tr("Đang xem trình chiếu")}><Cast size={12} /></span>}
     {t.exam && <span className="flag warn" title={tr("Chế độ thi")}><ShieldAlert size={12} /></span>}
     {t.muted && <span className="flag warn" title={tr("Đã tắt tiếng")}><VolumeX size={12} /></span>}
+    {t.freeze && <span className={`flag ${t.freeze === "on" ? "pri" : ""}`} title={t.freeze === "on" ? tr("Đóng băng: mỗi lần bật máy, tài khoản trở về bản mẫu") : tr("Đóng băng: sẽ chụp bản mẫu ở lần khởi động lại tới")}><Snowflake size={12} /></span>}
     {t.web_blocked && !t.exam && <span className="flag warn" title={tr("Đang chặn web")}><Ban size={12} /></span>}
     {overrides[s.id] && <span className="flag pri" title={tr("Giới hạn riêng cho máy này")}><UserCog size={12} /></span>}
-    {!t.helper && (overrides[s.id] ?? policy).block_web.length > 0 && <span className="flag" title={tr("Máy chưa cài dịch vụ Helper: không chặn web được")}><ShieldOff size={12} /></span>}
+    {!t.helper && ((overrides[s.id] ?? policy).block_web.length > 0 || ((overrides[s.id] ?? policy).allow_web?.length ?? 0) > 0) && <span className="flag" title={tr("Máy chưa cài dịch vụ Helper: không chặn web được")}><ShieldOff size={12} /></span>}
   </>;
 }
 
@@ -562,28 +598,40 @@ function Setup({ openSettings }: { openSettings: (s: string) => void }) {
 }
 
 // ------------------------------------------------------------------ menu chặn
-function WebMenu({ anchor, onClose, policy, scope, list, apply, edit }: {
-  anchor: HTMLElement; scope: string; onClose: () => void; policy: Policy; list: string[]; apply: (p: Policy) => void; edit: () => void;
+function WebMenu({ anchor, onClose, policy, scope, list, allowList, apply, edit }: {
+  anchor: HTMLElement; scope: string; onClose: () => void; policy: Policy; list: string[]; allowList: string[]; apply: (p: Policy) => void; edit: () => void;
 }) {
-  const [on, setOn] = useState<Set<string>>(new Set(policy.block_web));
+  // "block": chặn các trang chọn; "allow": chỉ cho mở các trang chọn (danh sách trắng)
+  const [mode, setMode] = useState<"block" | "allow">((policy.allow_web?.length ?? 0) > 0 ? "allow" : "block");
+  const [onB, setOnB] = useState<Set<string>>(new Set(policy.block_web));
+  const [onA, setOnA] = useState<Set<string>>(new Set(policy.allow_web?.length ? policy.allow_web : allowList));
   const [extra, setExtra] = useState("");
-  const all = [...new Set([...list, ...policy.block_web])];
+  const [on, setOn] = mode === "block" ? [onB, setOnB] : [onA, setOnA];
+  const all = mode === "block" ? [...new Set([...list, ...policy.block_web])] : [...new Set([...allowList, ...(policy.allow_web ?? [])])];
   const add = () => {
     const d = extra.trim().replace(/^https?:\/\//, "").split("/")[0].toLowerCase();
     if (d) { setOn((s) => new Set(s).add(d)); setExtra(""); }
   };
-  return <Menu anchor={anchor} onClose={onClose} width={340}>
-    <div className="mh">{tr("Chặn trang web")} – {scope}</div>
+  return <Menu anchor={anchor} onClose={onClose} width={360}>
+    <div className="mh">{tr("Trang web")} – {scope}</div>
     <div style={{ padding: "4px 10px 8px" }} className="col">
+      <div className="row">
+        <button className={`btn sm ${mode === "block" ? "primary" : ""}`} onClick={() => setMode("block")}>{tr("Chặn các trang chọn")}</button>
+        <button className={`btn sm ${mode === "allow" ? "primary" : ""}`} onClick={() => setMode("allow")}>{tr("Chỉ cho phép các trang chọn")}</button>
+      </div>
       <div className="pills">{[...new Set([...all, ...on])].map((d) => <button key={d} className={`pill ${on.has(d) ? "on" : ""}`}
         onClick={() => setOn((s) => { const n = new Set(s); if (n.has(d)) n.delete(d); else n.add(d); return n; })}>{d}</button>)}</div>
       <div className="row"><input className="input" placeholder={tr("Thêm tên miền, vd: game.vn")} value={extra} onChange={(e) => setExtra(e.target.value)}
         onKeyDown={(e) => e.key === "Enter" && add()} /><button className="btn sm" onClick={add}>{tr("Thêm")}</button></div>
-      <div className="small faint">{tr("Chặn cả www. và m. của tên miền. Cần dịch vụ Helper trên máy học sinh (cài bằng lệnh install).")}</div>
+      <div className="small faint">{mode === "block"
+        ? tr("Chặn cả www. và m. của tên miền. Cần dịch vụ Helper trên máy học sinh (cài bằng lệnh install).")
+        : tr("Trình duyệt (Chrome, Edge, Brave, Firefox) chỉ mở được các trang này và tên miền con của chúng. Firefox đang mở sẽ được đóng để áp dụng. Cần dịch vụ Helper.")}</div>
       <div className="row">
         <button className="btn sm ghost" onClick={edit}>{tr("Sửa danh sách...")}</button>
-        <button className="btn sm right" onClick={() => { apply({ ...policy, block_web: [] }); onClose(); }}>{tr("Bỏ chặn")}</button>
-        <button className="btn sm primary" onClick={() => { apply({ ...policy, block_web: [...on] }); onClose(); }}>{tr("Chặn {0} trang", on.size)}</button>
+        <button className="btn sm right" onClick={() => { apply({ ...policy, block_web: [], allow_web: [] }); onClose(); }}>{tr("Bỏ hết")}</button>
+        {mode === "block"
+          ? <button className="btn sm primary" onClick={() => { apply({ ...policy, block_web: [...onB], allow_web: [] }); onClose(); }}>{tr("Chặn {0} trang", onB.size)}</button>
+          : <button className="btn sm primary" disabled={!onA.size} onClick={() => { apply({ ...policy, block_web: [], allow_web: [...onA] }); onClose(); }}>{tr("Chỉ cho phép {0} trang", onA.size)}</button>}
       </div>
     </div>
   </Menu>;
@@ -689,5 +737,75 @@ function RunAppDialog({ note, custom, oses, onClose, onOk, onEdit }: {
       <span className="hint">{tr("Tên chương trình, đường dẫn đầy đủ, hoặc lệnh có tham số.")}{" "}{note}.</span></div>
     {quick.length > 0 && <div className="field"><label>{tr("Chọn nhanh")}</label>
       <div className="pills">{quick.map(([label, cmd]) => <button key={cmd} className={`pill ${c === cmd ? "on" : ""}`} title={cmd} onClick={() => setC(cmd)}>{label}</button>)}</div></div>}
+  </Modal>;
+}
+
+// ------------------------------------------------------------------ chạy lệnh / cài phần mềm
+function ExecDialog({ note, oses, onClose, onOk }: { note: string; oses: string[]; onClose: () => void; onOk: (cmd: string, admin: boolean) => unknown }) {
+  const [cmd, setCmd] = useState("");
+  const [admin, setAdmin] = useState(false);
+  const win = oses.some((o) => /windows/i.test(o));
+  const lin = oses.some((o) => !/windows/i.test(o));
+  const samples: [string, string, boolean][] = [
+    ...(win ? [["Windows: " + tr("xóa file tạm"), "del /q /s %TEMP%\\*", false], ["Windows: " + tr("cập nhật chính sách nhóm"), "gpupdate /force", true],
+               ["Windows: winget", "winget install --silent --accept-package-agreements --accept-source-agreements Python.Python.3.12", true]] as [string, string, boolean][] : []),
+    ...(lin ? [["Linux: " + tr("cập nhật danh sách gói"), "apt-get update", true], ["Linux: " + tr("cài gói"), "apt-get install -y gimp", true],
+               ["Linux: " + tr("dung lượng ổ đĩa"), "df -h /", false]] as [string, string, boolean][] : []),
+  ];
+  return <Modal title={tr("Chạy lệnh trên máy học sinh")} onClose={onClose} footer={<>
+    <button className="btn" onClick={onClose}>{tr("Hủy")}</button>
+    <button className="btn primary" disabled={!cmd.trim()} onClick={() => { onOk(cmd.trim(), admin); }}><Terminal size={14} />{tr("Chạy")}</button></>}>
+    <div className="field"><label>{tr("Lệnh")}</label>
+      <textarea className="input mono" rows={3} value={cmd} onChange={(e) => setCmd(e.target.value)} placeholder={win ? "ipconfig /all" : "uname -a"} />
+      <span className="hint">{tr("Windows chạy bằng cmd, Linux chạy bằng sh. Lệnh không được hỏi lại (dùng -y, /quiet...). Tối đa 15 phút mỗi lệnh.")}</span></div>
+    <Switch checked={admin} onChange={setAdmin} label={tr("Chạy bằng quyền quản trị")}
+            hint={tr("Chạy bằng dịch vụ Helper (SYSTEM / root), dùng để cài phần mềm, sửa cấu hình máy. Tắt thì chạy dưới tài khoản học sinh.")} />
+    {samples.length > 0 && <div className="field"><label>{tr("Ví dụ")}</label>
+      <div className="pills">{samples.map(([l, c, a]) => <button key={c} className="pill" onClick={() => { setCmd(c); setAdmin(a); }}>{l}</button>)}</div></div>}
+    <div className="small muted">{note}</div>
+  </Modal>;
+}
+
+function InstallDialog({ path, students, onClose, onOk }: { path: string; students: Student[]; onClose: () => void; onOk: (ids: string[], tpl: string) => unknown }) {
+  const name = path.split(/[\\/]/).pop() ?? path;
+  const ext = (name.split(".").pop() ?? "").toLowerCase();
+  const forWin = ["exe", "msi", "bat", "cmd"].includes(ext);
+  const forLinux = ["deb", "sh", "run"].includes(ext);
+  const def = ext === "msi" ? "msiexec /i {file} /qn /norestart" : ext === "exe" ? "{file} /S" : ext === "deb" ? "apt-get install -y {file}"
+    : ext === "sh" || ext === "run" ? "sh {file}" : ext === "bat" || ext === "cmd" ? "{file}" : "{file}";
+  const [tpl, setTpl] = useState(def);
+  const isWin = (s: Student) => /windows/i.test(s.info.platform || s.info.os);
+  const ids = students.filter((s) => (forWin ? isWin(s) : forLinux ? !isWin(s) : true)).map((s) => s.id);
+  return <Modal title={tr("Cài phần mềm lên máy học sinh")} onClose={onClose} footer={<>
+    <button className="btn" onClick={onClose}>{tr("Hủy")}</button>
+    <button className="btn primary" disabled={!ids.length || !tpl.includes("{file}")} onClick={() => onOk(ids, tpl)}><PackagePlus size={14} />{tr("Cài cho {0} máy", ids.length)}</button></>}>
+    <div className="field"><label>{tr("File cài")}</label><div className="code-box">{name}</div>
+      {(forWin || forLinux) && ids.length < students.length && <span className="hint">{forWin ? tr("File cho Windows: chỉ gửi tới {0} máy Windows.", ids.length) : tr("File cho Linux: chỉ gửi tới {0} máy Linux.", ids.length)}</span>}</div>
+    <div className="field"><label>{tr("Lệnh cài (quyền quản trị)")}</label>
+      <input className="input mono" value={tpl} onChange={(e) => setTpl(e.target.value)} />
+      <span className="hint">{tr("{file} là đường dẫn file cài trên máy học sinh. Bộ cài .exe mỗi hãng một kiểu chạy im lặng: thường /S (NSIS), /VERYSILENT (Inno Setup), /quiet hoặc /silent. Xem trang của nhà phát triển nếu cài không được.")}</span></div>
+    <div className="small muted">{tr("File được gửi tới thư mục TuGiaoVien/CaiDat trên máy học sinh rồi cài bằng dịch vụ Helper. Kết quả từng máy hiện ở bước sau.")}</div>
+  </Modal>;
+}
+
+function ExecResults({ id, label, ids, onClose }: { id: number; label: string; ids: string[]; onClose: () => void }) {
+  const { students } = useStore();
+  const [res, setRes] = useState<Record<string, ExecResult>>({});
+  const [open, setOpen] = useState<string | null>(null);
+  useEffect(() => onExecResult((r) => { if (r.id === id) setRes((x) => ({ ...x, [r.student]: r })); }), [id]);
+  const done = Object.keys(res).length;
+  const ok = Object.values(res).filter((r) => r.ok).length;
+  return <Modal title={tr("Kết quả: {0}", label)} onClose={onClose} wide footer={<button className="btn primary" onClick={onClose}>{tr("Đóng")}</button>}>
+    <div className="row"><b>{tr("Xong {0}/{1} máy", done, ids.length)}</b><span className="small muted">· {tr("thành công {0}, lỗi {1}", ok, done - ok)}</span>
+      {done < ids.length && <span className="row small muted"><div className="spinner" />{tr("đang chạy...")}</span>}</div>
+    <table className="table"><thead><tr><th>{tr("Máy")}</th><th>{tr("Kết quả")}</th><th /></tr></thead>
+      <tbody>{ids.map((sid) => {
+        const s = students.get(sid); const r = res[sid];
+        return <tr key={sid}><td><b>{s ? displayName(s) : sid}</b></td>
+          <td>{!r ? <span className="muted">{tr("đang chạy...")}</span> : r.ok ? <span style={{ color: "var(--online)" }}>{tr("Thành công")}</span>
+            : <span className="err">{r.code === -1 ? tr("Lỗi") : tr("Lỗi (mã {0})", r.code)}</span>}
+            {open === sid && r && <pre className="exec-out">{r.output || tr("(không có nội dung)")}</pre>}</td>
+          <td>{r && <button className="btn sm ghost" onClick={() => setOpen(open === sid ? null : sid)}>{open === sid ? tr("Ẩn") : tr("Xem")}</button>}</td></tr>;
+      })}</tbody></table>
   </Modal>;
 }

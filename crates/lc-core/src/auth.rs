@@ -107,6 +107,16 @@ pub fn sha256_hex(data: &[u8]) -> String {
     hex::encode(Sha256::digest(data))
 }
 
+/// Nội dung được ký khi giáo viên chạy lệnh quyền quản trị trên máy học sinh
+pub fn exec_message(cmd: &str) -> String {
+    format!("exec:{cmd}")
+}
+
+/// Nội dung được ký khi đóng băng / mở băng tài khoản học sinh
+pub fn freeze_message(on: bool, user: &str) -> String {
+    format!("freeze:{on}:{user}")
+}
+
 /// So sánh phiên bản dạng "3.0.10" (bỏ chữ v ở đầu). Trả về true nếu `a` mới hơn `b`.
 pub fn version_newer(a: &str, b: &str) -> bool {
     let p = |s: &str| -> Vec<u64> {

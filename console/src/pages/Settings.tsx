@@ -32,6 +32,7 @@ export function SettingsModal({ initial, onClose }: { initial: string; onClose: 
   const [webText, setWebText] = useState(st.settings!.web_list.join("\n"));
   const [appText, setAppText] = useState(st.settings!.app_list.join("\n"));
   const [runText, setRunText] = useState((st.settings!.run_list ?? []).join("\n"));
+  const [allowText, setAllowText] = useState((st.settings!.allow_list ?? []).join("\n"));
   const [err, setErr] = useState("");
   const pwChanged = s.room_password.trim() !== st.settings!.room_password;
   const up = (p: Partial<Settings>) => setS({ ...s, ...p });
@@ -45,6 +46,7 @@ export function SettingsModal({ initial, onClose }: { initial: string; onClose: 
       web_list: webText.split(/[\s,]+/).map((x) => x.trim().toLowerCase()).filter(Boolean),
       app_list: appText.split(/[\n,]+/).map((x) => x.trim()).filter(Boolean),
       run_list: runText.split("\n").map((x) => x.trim()).filter(Boolean),
+      allow_list: allowText.split(/[\s,]+/).map((x) => x.trim().toLowerCase()).filter(Boolean),
     };
     try {
       await api.setSettings(next);
@@ -122,6 +124,8 @@ export function SettingsModal({ initial, onClose }: { initial: string; onClose: 
           {sec === "lists" && <>
             <div className="field"><label>{tr("Trang web hay chặn")}</label><textarea className="input mono" rows={7} value={webText} onChange={(e) => setWebText(e.target.value)} />
               <span className="hint">{tr("Mỗi dòng một tên miền. Hiện thành nút chọn nhanh trong “Chặn web”.")}</span></div>
+            <div className="field"><label>{tr("Trang web cho phép (danh sách trắng)")}</label><textarea className="input mono" rows={4} value={allowText} onChange={(e) => setAllowText(e.target.value)} />
+              <span className="hint">{tr("Dùng với “Chặn web › Chỉ cho phép các trang chọn”: học sinh chỉ mở được các trang này (kể cả tên miền con).")}</span></div>
             <div className="field"><label>{tr("Ứng dụng hay chặn")}</label><textarea className="input mono" rows={6} value={appText} onChange={(e) => setAppText(e.target.value)} />
               <span className="hint">{tr("Tên tiến trình, vd")}{" "}<span className="mono">zalo.exe</span>{tr(". Xem tên trong Task Manager › Details.")}</span></div>
             <div className="field"><label>{tr("Ứng dụng hay mở cho học sinh")}</label><textarea className="input mono" rows={4} value={runText} onChange={(e) => setRunText(e.target.value)}

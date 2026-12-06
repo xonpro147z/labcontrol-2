@@ -183,11 +183,13 @@ async fn handle(
             let (app, title) = tokio::task::spawn_blocking(sys::active_window).await.unwrap_or_default();
             let pol = sh.guard.current();
             sh.ui.set_exam(pol.exam);
+            let helper_info = helper::call(json!({"op": "info"})).await.ok();
             let st = Status {
                 user: sys::username(), app, title,
                 locked: sh.ui.locked(), showing: sh.ui.showing(), viewed: sh.ui.viewed(),
                 exam: pol.exam, web_blocked: sh.guard.web_blocked(), tools_blocked: pol.block_tools || pol.exam,
-                helper: helper::has_helper().await,
+                helper: helper_info.is_some(),
+                freeze: helper_info.as_ref().and_then(|v| v["freeze"].as_str()).unwrap_or("").to_string(),
                 muted: pol.mute,
             };
             tx.send((K_CTRL, proto::ctrl_bytes(&Ctrl::Status { status: st }))).await?;
@@ -335,6 +337,10 @@ async fn handle(
                     false
                 }
             };
+            // danh sách trắng đổi: Firefox chỉ đọc chính sách khi mở lại
+            if web_ok && sh.guard.current().allow_web != policy.allow_web {
+                tokio::task::spawn_blocking(|| ["firefox", "firefox-esr", "firefox.exe"].iter().map(|n| policy::close_app(n)).sum::<usize>());
+            }
             sh.ui.set_exam(policy.exam);
             sh.guard.set(policy, web_ok);
         }
@@ -346,6 +352,32 @@ async fn handle(
             if let Ok((name, k)) = n {
                 send_ctrl(tx, &Ctrl::Notice { text: if k > 0 { l!("Đã đóng {name}", "Closed {name}") } else { l!("Không thấy {name} đang chạy", "{name} is not running") } });
             }
+        }
+        Ctrl::Exec { id, cmd, admin, ts, sig } => {
+            // chạy nền, trả kết quả khi xong (cài phần mềm có thể mất vài phút)
+            let tx = tx.clone();
+            tokio::spawn(async move {
+                let r: Result<(i32, String)> = if admin {
+                    helper::machine_wait(json!({"op": "exec", "cmd": cmd, "ts": ts, "sig": sig}), Duration::from_secs(960)).await
+                        .map(|v| (v["code"].as_i64().unwrap_or(-1) as i32, v["output"].as_str().unwrap_or("").to_string()))
+                } else {
+                    tokio::task::spawn_blocking(move || sys::run_shell(&cmd, Duration::from_secs(900))).await
+                        .map_err(|e| anyhow::anyhow!("{e}")).and_then(|r| r)
+                };
+                let res = match r {
+                    Ok((code, output)) => Ctrl::ExecResult { id, ok: code == 0, code, output },
+                    Err(e) => Ctrl::ExecResult { id, ok: false, code: -1, output: format!("{e:#}") },
+                };
+                let _ = tx.send((K_CTRL, proto::ctrl_bytes(&res))).await;
+            });
+        }
+        Ctrl::Freeze { on, user, ts, sig } => {
+            let text = match helper::machine(json!({"op": "freeze", "on": on, "user": user, "ts": ts, "sig": sig})).await {
+                Ok(_) if on => l!("Sẽ đóng băng tài khoản {user} từ lần khởi động lại tới", "Account {user} will be frozen from the next restart"),
+                Ok(_) => l!("Đã mở băng: tài khoản {user} không bị trả về bản mẫu nữa", "Unfrozen: account {user} is no longer reset"),
+                Err(e) => l!("Không đóng băng được: {e:#}", "Cannot freeze: {e:#}"),
+            };
+            send_ctrl(tx, &Ctrl::Notice { text });
         }
         Ctrl::RunApp { cmd } => {
             let r = tokio::task::spawn_blocking({

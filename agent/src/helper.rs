@@ -40,6 +40,10 @@ struct State {
     /// quá 3 phút không nhận được (giáo viên tắt Console, mất mạng) thì tự bỏ chặn.
     policy_at: Option<Instant>,
     last_update_ts: u64,
+    last_exec_ts: u64,
+    /// danh sách trắng đang áp dụng (chỉ ghi lại chính sách trình duyệt khi đổi)
+    allow_web: Vec<String>,
+    last_freeze_ts: u64,
     /// Đang chạy như dịch vụ riêng (không phải chạy ké trong Agent khi máy chưa cài Helper)
     service: bool,
 }
@@ -54,6 +58,7 @@ fn expiry_loop(st: Arc<Mutex<State>>) {
             match s.policy_at {
                 Some(t) if t.elapsed() > POLICY_TTL => {
                     s.policy_at = None;
+                    s.allow_web.clear();
                     true
                 }
                 _ => false,
@@ -62,6 +67,7 @@ fn expiry_loop(st: Arc<Mutex<State>>) {
         if expired {
             tracing::info!("Hết hạn chính sách chặn web, bỏ chặn");
             let _ = apply_hosts(&[]);
+            let _ = crate::webfilter::apply(&[]);
         }
     });
 }
@@ -72,6 +78,11 @@ pub async fn serve() -> Result<()> {
     tracing::info!("Helper sẵn sàng ở 127.0.0.1:{HELPER_PORT}");
     // khởi động lại thì bỏ chặn cũ; giáo viên đang dạy sẽ gửi lại trong vòng 1 phút
     let _ = apply_hosts(&[]);
+    let _ = crate::webfilter::apply(&[]);
+    // đóng băng: trả tài khoản học sinh về bản mẫu trước khi học sinh đăng nhập
+    tokio::task::spawn_blocking(crate::freeze::boot).await.ok();
+    #[cfg(not(windows))]
+    crate::upgrade_unit();
     let st = Arc::new(Mutex::new(State { service: true, ..Default::default() }));
     expiry_loop(st.clone());
     loop {
@@ -82,7 +93,12 @@ pub async fn serve() -> Result<()> {
             let mut lines = BufReader::new(r).lines();
             while let Ok(Some(line)) = lines.next_line().await {
                 let reply = match serde_json::from_str::<Value>(&line) {
-                    Ok(v) => handle(&st, v).unwrap_or_else(|e| json!({"ok": false, "error": format!("{e:#}")})),
+                    // chạy lệnh / cài phần mềm có thể mất vài phút: không giữ luồng của tokio
+                    Ok(v) => {
+                        let st = st.clone();
+                        tokio::task::spawn_blocking(move || handle(&st, v).unwrap_or_else(|e| json!({"ok": false, "error": format!("{e:#}")})))
+                            .await.unwrap_or_else(|e| json!({"ok": false, "error": e.to_string()}))
+                    }
                     Err(_) => json!({"ok": false, "error": "yêu cầu không hợp lệ"}),
                 };
                 if w.write_all(format!("{reply}\n").as_bytes()).await.is_err() {
@@ -98,7 +114,47 @@ fn handle(st: &Arc<Mutex<State>>, v: Value) -> Result<Value> {
     match op {
         "info" => {
             let c = config::load().unwrap_or_default();
-            Ok(json!({"ok": true, "config": c.public()}))
+            Ok(json!({"ok": true, "config": c.public(), "freeze": crate::freeze::load().state}))
+        }
+        "freeze" => {
+            let (on, user) = (v["on"].as_bool().unwrap_or(false), v["user"].as_str().unwrap_or(""));
+            let ts = v["ts"].as_u64().unwrap_or(0);
+            let c = config::load()?;
+            if !auth::verify_policy(&c.teachers, &auth::freeze_message(on, user), ts, v["sig"].as_str().unwrap_or("")) {
+                bail!("chữ ký không hợp lệ");
+            }
+            {
+                let mut s = st.lock().unwrap();
+                if ts <= s.last_freeze_ts {
+                    bail!("lệnh cũ");
+                }
+                s.last_freeze_ts = ts;
+            }
+            if !st.lock().unwrap().service {
+                bail!("máy chưa cài dịch vụ Helper");
+            }
+            let f = crate::freeze::set(on, user)?;
+            Ok(json!({"ok": true, "freeze": f.state}))
+        }
+        "exec" => {
+            let cmd = v["cmd"].as_str().unwrap_or("");
+            let ts = v["ts"].as_u64().unwrap_or(0);
+            let c = config::load()?;
+            if !auth::verify_policy(&c.teachers, &auth::exec_message(cmd), ts, v["sig"].as_str().unwrap_or("")) {
+                bail!("chữ ký không hợp lệ");
+            }
+            {
+                let mut s = st.lock().unwrap();
+                if ts <= s.last_exec_ts {
+                    bail!("lệnh cũ");
+                }
+                s.last_exec_ts = ts;
+            }
+            if !st.lock().unwrap().service {
+                bail!("máy chưa cài dịch vụ Helper, không chạy được lệnh quyền quản trị");
+            }
+            let (code, output) = crate::sys::run_shell(cmd, Duration::from_secs(900))?;
+            Ok(json!({"ok": true, "code": code, "output": output}))
         }
         "pair_start" => {
             let c = config::load()?;
@@ -163,7 +219,11 @@ fn handle(st: &Arc<Mutex<State>>, v: Value) -> Result<Value> {
             }
             let p: Policy = serde_json::from_str(pj)?;
             apply_hosts(&p.block_web)?;
-            st.lock().unwrap().policy_at = if p.block_web.is_empty() { None } else { Some(Instant::now()) };
+            if st.lock().unwrap().allow_web != p.allow_web {
+                crate::webfilter::apply(&p.allow_web)?;
+                st.lock().unwrap().allow_web = p.allow_web.clone();
+            }
+            st.lock().unwrap().policy_at = if p.block_web.is_empty() && p.allow_web.is_empty() { None } else { Some(Instant::now()) };
             Ok(json!({"ok": true}))
         }
         "set_password" => {
@@ -320,10 +380,6 @@ pub async fn machine_wait(req: Value, wait: Duration) -> Result<Value> {
         }
         Err(e) => Err(e),
     }
-}
-
-pub async fn has_helper() -> bool {
-    call(json!({"op": "info"})).await.is_ok()
 }
 
 pub async fn call(req: Value) -> Result<Value> {

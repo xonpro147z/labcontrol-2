@@ -103,7 +103,7 @@ pub fn run(mode: &str, text: &str, fullscreen: bool) -> anyhow::Result<()> {
             let (w, h) = ((sw * 0.6).clamp(560.0, 900.0), (sh * 0.8).clamp(420.0, 900.0));
             vp = vp.with_inner_size([w, h]).with_position([(sw - w) / 2.0, (sh - h) / 2.0])
                 .with_title(l!("Trắc nghiệm: {}", "Quiz: {}", quiz.title));
-            Box::new(move |_| Box::new(QuizWin { quiz, answers, deadline, confirm: false, sent_done: false }))
+            Box::new(move |_| Box::new(QuizWin { quiz, answers, deadline, confirm: false, sent_done: false, imgs: Default::default() }))
         }
         _ => {
             let (w, h) = (360.0, 38.0);
@@ -331,9 +331,25 @@ struct QuizWin {
     deadline: Option<std::time::Instant>,
     confirm: bool,
     sent_done: bool,
+    /// ảnh minh họa đã giải mã (theo số câu); None = ảnh hỏng
+    imgs: std::collections::HashMap<usize, Option<egui::TextureHandle>>,
 }
 
 impl QuizWin {
+    fn image(&mut self, ctx: &egui::Context, i: usize) -> Option<egui::TextureHandle> {
+        let b64 = &self.quiz.questions[i].image;
+        if b64.is_empty() {
+            return None;
+        }
+        self.imgs.entry(i).or_insert_with(|| {
+            use base64::Engine;
+            let data = base64::engine::general_purpose::STANDARD.decode(b64).ok()?;
+            let (w, h, px) = lc_core::img::decode_rgba(&data).ok()?;
+            let img = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &px);
+            Some(ctx.load_texture(format!("q{i}"), img, egui::TextureOptions::LINEAR))
+        }).clone()
+    }
+
     fn emit(&self, done: bool) {
         use std::io::Write;
         let line = serde_json::json!({"answers": self.answers, "done": done});
@@ -392,9 +408,17 @@ impl eframe::App for QuizWin {
         egui::CentralPanel::default().frame(egui::Frame::new().fill(egui::Color32::WHITE).inner_margin(18)).show(root, |ui| {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 let mut changed = false;
+                let texs: Vec<Option<egui::TextureHandle>> = (0..self.quiz.questions.len()).map(|i| self.image(ctx, i)).collect();
                 for (i, q) in self.quiz.questions.iter().enumerate() {
                     ui.label(egui::RichText::new(l!("Câu {}. {}", "Question {}. {}", i + 1, q.q)).size(17.0).strong().color(INK));
                     ui.add_space(4.0);
+                    if let Some(t) = &texs[i] {
+                        // ảnh vừa khung, không phóng to quá cỡ gốc
+                        let s = t.size_vec2();
+                        let k = (ui.available_width() / s.x).min(360.0 / s.y).min(1.0);
+                        ui.add(egui::Image::new(t).fit_to_exact_size(s * k));
+                        ui.add_space(6.0);
+                    }
                     for (j, opt) in q.options.iter().enumerate() {
                         let letter = (b'A' + j as u8) as char;
                         let sel = self.answers[i] == j as i32;

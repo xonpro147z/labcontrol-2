@@ -102,6 +102,21 @@ fn send_ctrl(h: H<'_>, ids: Vec<String>, msg: Ctrl) -> Result<usize, String> {
 }
 
 #[tauri::command]
+fn exec(h: H<'_>, ids: Vec<String>, cmd: String, admin: bool) -> Result<u64, String> {
+    h.exec(&ids, &cmd, admin).map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+fn install(h: H<'_>, ids: Vec<String>, path: String, tpl: String) -> Result<u64, String> {
+    h.inner().install(ids, path, tpl).map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+fn freeze(h: H<'_>, ids: Vec<String>, on: bool) -> Result<usize, String> {
+    h.freeze(&ids, on).map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
 fn wake(h: H<'_>, ids: Vec<String>) -> Result<usize, String> {
     h.wake(&ids).map_err(|e| format!("{e:#}"))
 }
@@ -248,7 +263,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_state, set_settings, push_password, remove_student, dismiss_pending, set_seat, auto_seats, set_label,
             send_ctrl, input, set_policy, clear_override, send_files, start_show, stop_show, assign, collect, delete_task, open_task_dir,
-            quiz_start, quiz_stop, open_quiz_csv, check_update, push_update, open_release, open_feedback_mail, wake
+            quiz_start, quiz_stop, open_quiz_csv, check_update, push_update, open_release, open_feedback_mail, wake, exec, install, freeze
         ])
         .run(tauri::generate_context!())
         .expect("không khởi động được LabControl");

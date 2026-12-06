@@ -5,11 +5,13 @@ import { listen } from "@tauri-apps/api/event";
 import { useSyncExternalStore } from "react";
 
 export interface AgentInfo {
-  id: string; name: string; os: string; user: string; version: string; room: string; screen_w: number; screen_h: number;
+  id: string; name: string; os: string; user: string; version: string; room: string; screen_w: number; screen_h: number; platform?: string;
 }
 export interface Status {
   user: string; app: string; title: string; locked: boolean; showing: boolean; viewed: boolean;
   exam: boolean; web_blocked: boolean; tools_blocked: boolean; helper: boolean; muted?: boolean;
+  /** đóng băng tài khoản: "" | "on" | "snapshot" (chờ khởi động lại) */
+  freeze?: string;
 }
 export interface Student {
   id: string; addr: string; info: AgentInfo; state: "online" | "offline"; status: Status | null;
@@ -21,14 +23,14 @@ export interface Pending { id: string; name: string; user: string; ip: string; r
 export interface Settings {
   teacher_name: string; room: string; room_password: string; accept_new: boolean;
   thumb_seconds: number; thumb_width: number; show_fps: number; show_quality: number;
-  web_list: string[]; app_list: string[]; run_list: string[]; dark: boolean; glass: boolean; seat_cols: number;
+  web_list: string[]; app_list: string[]; run_list: string[]; allow_list: string[]; dark: boolean; glass: boolean; seat_cols: number;
   lang: string; theme_mode: string; accent: string; wallpaper: string; glass_level: number; font_scale: number; radius: string;
 }
-export interface Policy { block_web: string[]; block_tools: boolean; block_apps: string[]; exam: boolean; mute?: boolean }
-export const NO_POLICY: Policy = { block_web: [], block_tools: false, block_apps: [], exam: false, mute: false };
+export interface Policy { block_web: string[]; block_tools: boolean; block_apps: string[]; exam: boolean; mute?: boolean; allow_web?: string[] }
+export const NO_POLICY: Policy = { block_web: [], block_tools: false, block_apps: [], exam: false, mute: false, allow_web: [] };
 export interface Task { id: string; title: string; text: string; created: number; collected: Record<string, number> }
-export interface QuizQuestion { q: string; options: string[]; answer?: number | null }
-export interface Quiz { id: string; title: string; minutes: number; questions: QuizQuestion[] }
+export interface QuizQuestion { q: string; options: string[]; answer?: number | null; image?: string }
+export interface Quiz { id: string; title: string; minutes: number; questions: QuizQuestion[]; shuffle_q?: boolean; shuffle_a?: boolean }
 export interface QuizResult { answers: number[]; done: boolean; correct: number; user: string; name: string }
 export interface QuizRun { quiz: Quiz; started: number; running: boolean; results: Record<string, QuizResult> }
 
@@ -61,6 +63,9 @@ export const api = {
   autoSeats: (cols: number) => invoke("auto_seats", { cols }),
   setLabel: (id: string, label: string) => invoke("set_label", { id, label }),
   wake: (ids: string[]) => invoke<number>("wake", { ids }),
+  exec: (ids: string[], cmd: string, admin: boolean) => invoke<number>("exec", { ids, cmd, admin }),
+  install: (ids: string[], path: string, tpl: string) => invoke<number>("install", { ids, path, tpl }),
+  freeze: (ids: string[], on: boolean) => invoke<number>("freeze", { ids, on }),
   send: (ids: string[], msg: Ctrl) => invoke<number>("send_ctrl", { ids, msg }),
   input: (id: string, ev: InputEv) => invoke("input", { id, ev }),
   setPolicy: (policy: Policy, ids: string[] | null = null) => invoke<number>("set_policy", { policy, ids }),
@@ -134,6 +139,10 @@ type FrameListener = (id: string, url: string) => void;
 const frameListeners = new Set<FrameListener>();
 export function onFrame(f: FrameListener) { frameListeners.add(f); return () => { frameListeners.delete(f); }; }
 
+export interface ExecResult { id: number; student: string; ok: boolean; code: number; output: string }
+const execListeners = new Set<(r: ExecResult) => void>();
+export function onExecResult(f: (r: ExecResult) => void) { execListeners.add(f); return () => { execListeners.delete(f); }; }
+
 export function dismissTransfer(batch: number) {
   set({ transfers: snap.transfers.filter((t) => t.batch !== batch) });
 }
@@ -181,6 +190,11 @@ export async function startStore() {
     const list = [...snap.transfers]; list[i] = t;
     if (t.done + t.failed >= t.total) log(tr("Đã gửi “{0}” tới {1} máy: {2}/{3} file thành công", t.label, t.machines, t.done, t.total));
     set({ transfers: list });
+  });
+  await listen<ExecResult>("exec_result", (e) => {
+    const r = e.payload;
+    if (!r.ok) log(`${snap.students.get(r.student)?.info.name ?? r.student}: ${tr("lệnh lỗi (mã {0})", r.code)} ${r.output.slice(-200)}`, "warn");
+    execListeners.forEach((f) => f(r));
   });
   await listen<string>("notice", (e) => { log(e.payload, "warn"); notices.forEach((f) => f(e.payload)); });
   await listen<boolean>("show", (e) => set({ showing: e.payload }));

@@ -4,7 +4,7 @@
 //!   cargo run --example gia_lap_giao_vien -- <thư mục dữ liệu> <mật khẩu phòng> [lệnh...]
 //!
 //! Lệnh: status | thumb | msg:<chữ> | lock | unlock | assign:<tên> | collect:<tên> | quiz | quizstop
-//!       | tools | exam | web:<miền> | clear | close:<tên tiến trình> | run:<ứng dụng> | setpw:<mật khẩu> | sleep:<giây>
+//!       | tools | exam | web:<miền> | allow:<miền,miền> | exec:<lệnh> | execa:<lệnh quản trị> | freeze:<tài khoản> | unfreeze:<tài khoản> | clear | close:<tên tiến trình> | run:<ứng dụng> | setpw:<mật khẩu> | sleep:<giây>
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use lc_core::handshake::{self, TeacherSide};
@@ -103,15 +103,24 @@ async fn main() -> anyhow::Result<()> {
             "unlock" => Ctrl::Unlock,
             "assign" => Ctrl::Assign { task: "t1".into(), title: arg.into(), text: "Viết chương trình tính tổng 1..n".into() },
             "collect" => Ctrl::Collect { task: "t1".into(), title: arg.into() },
-            "quiz" => Ctrl::QuizStart { quiz: Quiz { id: "q1".into(), title: "Kiểm tra 5 phút".into(), minutes: 1, questions: vec![
-                QuizQuestion { q: "Thủ đô của Việt Nam?".into(), options: vec!["Hà Nội".into(), "Huế".into(), "Đà Nẵng".into()], answer: None },
-                QuizQuestion { q: "2 + 3 = ?".into(), options: vec!["4".into(), "5".into(), "6".into(), "7".into()], answer: None },
+            "quiz" => Ctrl::QuizStart { quiz: Quiz { id: "q1".into(), title: "Kiểm tra 5 phút".into(), minutes: 1, shuffle_q: false, shuffle_a: false, questions: vec![
+                QuizQuestion { q: "Thủ đô của Việt Nam?".into(), options: vec!["Hà Nội".into(), "Huế".into(), "Đà Nẵng".into()], ..Default::default() },
+                QuizQuestion { q: "2 + 3 = ?".into(), options: vec!["4".into(), "5".into(), "6".into(), "7".into()], ..Default::default() },
             ] } },
             "quizstop" => Ctrl::QuizStop { id: "q1".into() },
             "tools" => pol(Policy { block_tools: true, ..Default::default() }, &key),
             "exam" => pol(Policy { exam: true, ..Default::default() }, &key),
             "web" => pol(Policy { block_web: vec![arg.into()], ..Default::default() }, &key),
             "clear" => pol(Policy::default(), &key),
+            "allow" => pol(Policy { allow_web: arg.split(',').map(String::from).collect(), ..Default::default() }, &key),
+            "exec" | "execa" => {
+                let ts = now();
+                Ctrl::Exec { id: 7, cmd: arg.into(), admin: c == "execa", ts, sig: auth::sign_policy(&key, &auth::exec_message(arg), ts) }
+            }
+            "freeze" | "unfreeze" => {
+                let (ts, on) = (now(), c == "freeze");
+                Ctrl::Freeze { on, user: arg.into(), ts, sig: auth::sign_policy(&key, &auth::freeze_message(on, arg), ts) }
+            }
             "mute" => pol(Policy { mute: true, ..Default::default() }, &key),
             "close" => Ctrl::CloseApp { name: arg.into() },
             "run" => Ctrl::RunApp { cmd: arg.into() },

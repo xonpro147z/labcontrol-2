@@ -86,7 +86,7 @@ impl Guard {
 
     pub fn web_blocked(&self) -> bool {
         let p = self.current();
-        !p.block_web.is_empty() && self.0.lock().unwrap().web_ok
+        (!p.block_web.is_empty() || !p.allow_web.is_empty()) && self.0.lock().unwrap().web_ok
     }
 
     fn banned(&self) -> Vec<String> {

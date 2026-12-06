@@ -111,15 +111,15 @@ Bố cục: thanh biểu tượng bên trái, **thanh công cụ** phía trên, 
 | Tin nhắn | Hiện hộp tin nhắn trên máy học sinh |
 | Gửi file ▾ | Gửi file hoặc cả thư mục, hoặc **kéo file từ máy tính thả vào cửa sổ LabControl**. Học sinh nhận ở thư mục `TuGiaoVien` trên màn hình nền, có thông báo khi nhận xong. Tiến độ hiện ở góc dưới phải. |
 | Mở web | Mở trang web trên trình duyệt của học sinh |
-| Mở ứng dụng | Mở chương trình trên máy học sinh: chọn nhanh (Word, Excel, Paint, LibreOffice...) hoặc nhập tên / đường dẫn, ví dụ `C:\Program Files (x86)\Scratch 3\Scratch 3.exe`. Thêm ứng dụng hay dùng trong Cài đặt › Danh sách chặn. |
+| Mở ứng dụng ▾ | **Mở ứng dụng…**, **Chạy lệnh…**, **Cài phần mềm…** (xem mục "Chạy lệnh và cài phần mềm" bên dưới). Mở ứng dụng: mở chương trình trên máy học sinh: chọn nhanh (Word, Excel, Paint, LibreOffice...) hoặc nhập tên / đường dẫn, ví dụ `C:\Program Files (x86)\Scratch 3\Scratch 3.exe`. Thêm ứng dụng hay dùng trong Cài đặt › Danh sách chặn. |
 | Bài tập | Giao bài (xem mục 4) |
 | Trắc nghiệm | Sang trang Bài & kiểm tra |
-| Chặn web ▾ | Chọn nhanh trang trong danh sách hoặc thêm tên miền; chặn cả `www.` và `m.` |
+| Chặn web ▾ | Hai chế độ. **Chặn các trang chọn**: chặn cả `www.` và `m.` của tên miền. **Chỉ cho phép các trang chọn** (danh sách trắng): Chrome, Edge, Brave, Chromium, Firefox chỉ mở được các trang này và tên miền con, ví dụ chỉ cho `scratch.mit.edu` trong giờ Scratch. Danh sách gợi ý sửa trong Cài đặt › Danh sách chặn |
 | Chặn ứng dụng ▾ | Chặn công cụ hệ thống (cmd, PowerShell, Task Manager, Registry...) và/hoặc ứng dụng trong danh sách: mở lên là bị đóng ngay |
 | Đóng ứng dụng | Đóng một ứng dụng đang mở. Gợi ý các ứng dụng học sinh đang dùng. |
 | Chế độ thi | Hiện dải "Đang trong giờ kiểm tra"; đóng trình duyệt, ứng dụng nhắn tin, phần mềm điều khiển từ xa và công cụ hệ thống |
 | Tắt tiếng | Tắt loa máy học sinh; học sinh tự bật lại sẽ bị tắt lại ngay. Bấm lần nữa để bật tiếng. Linux cần `pactl` hoặc `amixer` |
-| Nguồn ▾ | **Mở máy** (Wake-on-LAN) / Tắt máy / Khởi động lại / Đăng xuất. Mở máy áp dụng cho máy đang tắt được chọn, không chọn thì mọi máy đang tắt. Chuột phải vào máy đang tắt cũng có **Mở máy** |
+| Nguồn ▾ | **Mở máy** (Wake-on-LAN) / **Đóng băng tài khoản học sinh** / **Mở băng** / Tắt máy / Khởi động lại / Đăng xuất. Mở máy áp dụng cho máy đang tắt được chọn, không chọn thì mọi máy đang tắt. Chuột phải vào máy đang tắt cũng có **Mở máy** |
 | Bỏ giới hạn | Bỏ mọi chặn web, chặn ứng dụng, chế độ thi |
 
 Chặn web, chặn ứng dụng và chế độ thi:
@@ -139,6 +139,28 @@ Biểu tượng trên ô máy:
 - chế độ thi
 - đang chặn web
 - khiên gạch chéo: máy chưa có Helper nên không chặn web được (cài lại bằng `cai-may-hoc-sinh.cmd`)
+
+### Chạy lệnh và cài phần mềm
+
+- **Chạy lệnh…**: gõ một lệnh, chạy cùng lúc trên các máy đang chọn (không chọn = cả lớp). Windows chạy bằng `cmd`, Linux bằng `sh`.
+  Bật **Chạy bằng quyền quản trị** để chạy bằng dịch vụ Helper (SYSTEM / root). Lệnh không được hỏi lại người dùng (dùng `-y`, `/quiet`...), tối đa 15 phút.
+- **Cài phần mềm…**: chọn file cài (`.msi`, `.exe` cho Windows; `.deb`, `.sh` cho Linux). LabControl gửi file tới thư mục `TuGiaoVien/CaiDat` rồi cài bằng quyền quản trị.
+  Lệnh cài gợi ý sẵn theo loại file, `{file}` là đường dẫn file cài trên máy học sinh:
+  - `.msi`: `msiexec /i {file} /qn /norestart`
+  - `.exe`: `{file} /S` (NSIS); Inno Setup dùng `/VERYSILENT`; bộ cài khác xem hướng dẫn của hãng
+  - `.deb`: `apt-get install -y {file}`
+- Cửa sổ kết quả hiện từng máy thành công hay lỗi, bấm **Xem** để đọc kết quả in ra. Lỗi cũng được ghi vào Nhật ký.
+- Lệnh quyền quản trị có chữ ký của máy giáo viên; máy học sinh chỉ nhận từ máy giáo viên đã ghép.
+
+### Đóng băng tài khoản học sinh (mức 1)
+
+- **Nguồn ▾ › Đóng băng tài khoản học sinh…** (hoặc chuột phải vào một máy). Tài khoản **đang đăng nhập** trên máy được chụp lại làm bản mẫu ở **lần khởi động lại tới**.
+- Từ đó mỗi lần bật máy, trước khi học sinh đăng nhập, tài khoản trở về đúng bản mẫu: hình nền, biểu tượng, cài đặt, file linh tinh.
+  Thư mục **BaiLam** và **TuGiaoVien** (ở bất kỳ đâu trong tài khoản) được giữ nguyên.
+- Trước khi đóng băng: dọn tài khoản cho gọn, cài sẵn phần mềm cần dùng. Muốn sửa bản mẫu: **Mở băng**, sửa, rồi **Đóng băng** lại (bản mẫu mới chụp ở lần khởi động sau).
+- Biểu tượng bông tuyết trên ô máy: đậm = đang đóng băng, nhạt = chờ chụp bản mẫu.
+- Chỉ đóng băng tài khoản thường; không áp dụng cho root / Administrator. Cần dịch vụ Helper. Đây không phải đóng băng cả ổ đĩa như Deep Freeze: phần mềm cài vào hệ thống vẫn giữ lại.
+- Windows: nên dùng một tài khoản học sinh riêng (không phải tài khoản quản trị) và tắt tự đăng nhập, để Helper kịp khôi phục trước khi học sinh vào.
 
 ### Xem lớn và điều khiển
 
@@ -176,7 +198,10 @@ Biểu tượng trên ô máy:
    4
    *5
    ```
-2. Đặt thời gian (0 = không giới hạn), bấm **Xem trước** rồi **Phát đề cho cả lớp**.
+2. Đặt thời gian (0 = không giới hạn).
+   - **Ảnh minh họa**: bấm **Thêm ảnh** cạnh số câu (ảnh tự thu nhỏ để gửi nhanh).
+   - **Trộn thứ tự câu hỏi / đáp án**: mỗi máy nhận một đề trộn riêng, máy giáo viên tự chấm theo đề gốc.
+   - Bấm **Xem trước** rồi **Phát đề cho cả lớp**.
 3. Máy học sinh hiện cửa sổ làm bài có đồng hồ đếm ngược.
    - **Không gửi đáp án xuống máy học sinh.**
    - Hết giờ thì tự nộp.

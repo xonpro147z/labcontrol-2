@@ -55,6 +55,9 @@ pub struct Status {
     /// Đang bị tắt tiếng theo lệnh giáo viên
     #[serde(default)]
     pub muted: bool,
+    /// Đóng băng tài khoản học sinh: "" (tắt) | "on" | "snapshot" (sẽ chụp bản mẫu khi khởi động lại)
+    #[serde(default)]
+    pub freeze: String,
 }
 
 /// Chính sách giới hạn trên máy học sinh.
@@ -75,23 +78,34 @@ pub struct Policy {
     /// Tắt tiếng loa (học sinh bật lại sẽ bị tắt ngay). Không ghi ra khi `false` để chữ ký khớp với Agent cũ.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mute: bool,
+    /// Danh sách trắng: chỉ mở được các trang này trên trình duyệt (trống = không dùng). Cần Helper.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allow_web: Vec<String>,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
 pub struct QuizQuestion {
     pub q: String,
     pub options: Vec<String>,
     /// Chỉ máy giáo viên biết đáp án; không gửi xuống máy học sinh
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer: Option<usize>,
+    /// Ảnh minh họa (JPEG, base64)
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub image: String,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
 pub struct Quiz {
     pub id: String,
     pub title: String,
     pub minutes: u32,
     pub questions: Vec<QuizQuestion>,
+    /// Trộn thứ tự câu hỏi / đáp án cho từng máy (máy giáo viên trộn, máy học sinh chỉ hiện)
+    #[serde(default)]
+    pub shuffle_q: bool,
+    #[serde(default)]
+    pub shuffle_a: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -132,6 +146,8 @@ pub enum Ctrl {
     /// Thu bài: Agent gửi từng file (dữ liệu đi bằng K_FILE với cùng id)
     CollectFile { task: String, id: u64, name: String, size: u64 },
     CollectEnd { task: String, files: u32, error: String },
+    /// Kết quả chạy lệnh (Exec)
+    ExecResult { id: u64, ok: bool, code: i32, output: String },
     /// Kết quả cập nhật phần mềm do máy giáo viên đẩy xuống
     UpdateDone { ok: bool, version: String, error: String },
     /// Bài trắc nghiệm: `done` = đã nộp (hết giờ hoặc học sinh bấm Nộp bài)
@@ -170,6 +186,10 @@ pub enum Ctrl {
     Collect { task: String, title: String },
     QuizStart { quiz: Quiz },
     QuizStop { id: String },
+    /// Chạy lệnh trên máy học sinh. `admin`: chạy bằng Helper (quyền quản trị), `sig` ký trên exec_message(cmd).
+    Exec { id: u64, cmd: String, admin: bool, ts: u64, sig: String },
+    /// Đóng băng (on) / mở băng tài khoản học sinh `user`. `sig` ký trên freeze_message(on, user).
+    Freeze { on: bool, user: String, ts: u64, sig: String },
     /// Đổi (hoặc xóa, nếu rỗng) mật khẩu phòng lưu trên máy học sinh. `sig` ký trên "password:<mật khẩu>".
     SetPairPassword { password: String, ts: u64, sig: String },
     Ping,
@@ -245,7 +265,7 @@ mod tests {
 
     #[test]
     fn quiz_hides_answers() {
-        let q = QuizQuestion { q: "1+1?".into(), options: vec!["1".into(), "2".into()], answer: None };
+        let q = QuizQuestion { q: "1+1?".into(), options: vec!["1".into(), "2".into()], ..Default::default() };
         assert!(!serde_json::to_string(&q).unwrap().contains("answer"));
     }
 }

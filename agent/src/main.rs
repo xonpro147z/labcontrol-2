@@ -13,6 +13,7 @@
 
 mod audio;
 mod config;
+mod freeze;
 mod helper;
 #[macro_use]
 mod i18n;
@@ -24,6 +25,7 @@ mod sys;
 mod tasks;
 mod ui;
 mod uiman;
+mod webfilter;
 
 use std::sync::Arc;
 
@@ -70,6 +72,9 @@ enum Cmd {
     Helper,
     #[command(hide = true)]
     HelperService,
+    /// systemd gọi trước khi chạy Helper: trả tài khoản học sinh về bản mẫu (đóng băng)
+    #[command(hide = true)]
+    FreezeBoot,
     #[command(hide = true)]
     Ui {
         mode: String,
@@ -89,7 +94,7 @@ fn attach_console() {
 
 fn main() {
     let cli = Cli::parse();
-    if !matches!(cli.cmd, None | Some(Cmd::Run) | Some(Cmd::Ui { .. }) | Some(Cmd::HelperService)) {
+    if !matches!(cli.cmd, None | Some(Cmd::Run) | Some(Cmd::Ui { .. }) | Some(Cmd::HelperService) | Some(Cmd::FreezeBoot)) {
         attach_console();
     }
     if let Err(e) = real_main(cli) {
@@ -110,6 +115,11 @@ fn real_main(cli: Cli) -> Result<()> {
         Cmd::Helper => {
             init_log("labcontrol-helper.log");
             tokio::runtime::Runtime::new()?.block_on(helper::serve())
+        }
+        Cmd::FreezeBoot => {
+            init_log("labcontrol-helper.log");
+            freeze::boot();
+            Ok(())
         }
         Cmd::HelperService => {
             init_log("labcontrol-helper.log");
@@ -231,13 +241,33 @@ fn install_helper(exe: &std::path::Path) -> Result<()> {
     helper::service::install(exe)
 }
 
+/// Helper chạy trước màn hình đăng nhập để đóng băng kịp trả tài khoản về bản mẫu
+#[cfg(not(windows))]
+const UNIT_HEAD: &str = "[Unit]\nDescription=LabControl Helper\nAfter=network.target\nBefore=display-manager.service\n\n[Service]\n";
+#[cfg(not(windows))]
+const UNIT_PATH: &str = "/etc/systemd/system/labcontrol-helper.service";
+
+/// Máy cài từ bản cũ: thêm bước đóng băng vào dịch vụ (có hiệu lực từ lần khởi động sau)
+#[cfg(not(windows))]
+pub fn upgrade_unit() {
+    let Ok(cur) = std::fs::read_to_string(UNIT_PATH) else { return };
+    if cur.contains("freeze-boot") {
+        return;
+    }
+    let Some(exe) = cur.lines().find_map(|l| l.strip_prefix("ExecStart=")).and_then(|l| l.strip_suffix(" helper")) else { return };
+    let unit = format!("{UNIT_HEAD}ExecStartPre=-{exe} freeze-boot\nExecStart={exe} helper\nRestart=always\nRestartSec=3\n\n[Install]\nWantedBy=multi-user.target\n");
+    if std::fs::write(UNIT_PATH, unit).is_ok() {
+        let _ = std::process::Command::new("systemctl").arg("daemon-reload").status();
+    }
+}
+
 #[cfg(not(windows))]
 fn install_helper(exe: &std::path::Path) -> Result<()> {
     let unit = format!(
-        "[Unit]\nDescription=LabControl Helper\nAfter=network.target\n\n[Service]\nExecStart={} helper\nRestart=always\nRestartSec=3\n\n[Install]\nWantedBy=multi-user.target\n",
+        "{UNIT_HEAD}ExecStartPre=-{0} freeze-boot\nExecStart={0} helper\nRestart=always\nRestartSec=3\n\n[Install]\nWantedBy=multi-user.target\n",
         exe.display()
     );
-    std::fs::write("/etc/systemd/system/labcontrol-helper.service", unit).context("Cần chạy bằng sudo")?;
+    std::fs::write(UNIT_PATH, unit).context("Cần chạy bằng sudo")?;
     let _ = std::process::Command::new("systemctl").arg("daemon-reload").status();
     let _ = std::process::Command::new("systemctl").args(["enable", "--now", "labcontrol-helper"]).status();
     let _ = std::process::Command::new("systemctl").args(["restart", "labcontrol-helper"]).status();

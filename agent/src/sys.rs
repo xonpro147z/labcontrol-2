@@ -157,3 +157,50 @@ pub fn mac_addresses() -> Vec<String> {
     out.truncate(8);
     out
 }
+
+/// Chạy một dòng lệnh (cmd trên Windows, sh trên Linux), chờ xong hoặc hết `timeout`.
+/// Trả về (mã thoát, phần cuối của kết quả in ra). Mã -1 = quá giờ, đã dừng lệnh.
+pub fn run_shell(cmd: &str, timeout: std::time::Duration) -> anyhow::Result<(i32, String)> {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    #[cfg(windows)]
+    let mut c = {
+        use std::os::windows::process::CommandExt;
+        let mut c = Command::new("cmd");
+        c.raw_arg(format!("/C {cmd}")).creation_flags(0x0800_0000);
+        c
+    };
+    #[cfg(not(windows))]
+    let mut c = {
+        let mut c = Command::new("sh");
+        c.arg("-c").arg(cmd).env("DEBIAN_FRONTEND", "noninteractive");
+        c
+    };
+    // gộp stdout + stderr vào một file tạm (đọc ống dẫn song song phức tạp hơn mà không cần thiết)
+    let log = std::env::temp_dir().join(format!("labcontrol-exec-{}-{}.log", std::process::id(), crate::sys::nonce()));
+    let f = std::fs::File::create(&log)?;
+    let mut ch = c.stdin(Stdio::null()).stdout(f.try_clone()?).stderr(f).spawn()?;
+    let t = std::time::Instant::now();
+    let code = loop {
+        if let Some(s) = ch.try_wait()? {
+            break s.code().unwrap_or(-1);
+        }
+        if t.elapsed() > timeout {
+            let _ = ch.kill();
+            let _ = ch.wait();
+            break -1;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    };
+    let mut out = Vec::new();
+    let _ = std::fs::File::open(&log).and_then(|mut f| f.read_to_end(&mut out));
+    let _ = std::fs::remove_file(&log);
+    let s = String::from_utf8_lossy(&out);
+    // giữ 4000 ký tự cuối (phần có lỗi thường ở cuối)
+    let n = s.chars().count();
+    Ok((code, s.chars().skip(n.saturating_sub(4000)).collect()))
+}
+
+fn nonce() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0)
+}
