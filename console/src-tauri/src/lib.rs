@@ -122,6 +122,11 @@ fn start_relay(h: H<'_>, source: String, ids: Vec<String>, fullscreen: bool) -> 
 }
 
 #[tauri::command]
+fn set_thumbs(h: H<'_>, on: bool) {
+    h.set_thumbs(on);
+}
+
+#[tauri::command]
 fn get_software(h: H<'_>, id: String) -> usize {
     h.get_software(&id)
 }
@@ -283,7 +288,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_state, set_settings, push_password, remove_student, dismiss_pending, set_seat, auto_seats, set_label,
             send_ctrl, input, set_policy, clear_override, send_files, start_show, stop_show, assign, collect, delete_task, open_task_dir,
-            quiz_start, quiz_stop, open_quiz_csv, check_update, push_update, open_release, open_feedback_mail, wake, exec, install, freeze, start_relay, get_software, refresh_health, uninstall
+            quiz_start, quiz_stop, open_quiz_csv, check_update, push_update, open_release, open_feedback_mail, wake, exec, install, freeze, start_relay, get_software, refresh_health, uninstall, set_thumbs
         ])
         .run(tauri::generate_context!())
         .expect("không khởi động được LabControl");

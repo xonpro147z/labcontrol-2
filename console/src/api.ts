@@ -71,6 +71,7 @@ export const api = {
   setSeat: (id: string, seat: [number, number] | null) => invoke("set_seat", { id, seat }),
   autoSeats: (cols: number) => invoke("auto_seats", { cols }),
   setLabel: (id: string, label: string) => invoke("set_label", { id, label }),
+  setThumbs: (on: boolean) => invoke("set_thumbs", { on }),
   wake: (ids: string[]) => invoke<number>("wake", { ids }),
   exec: (ids: string[], cmd: string, admin: boolean) => invoke<number>("exec", { ids, cmd, admin }),
   install: (ids: string[], path: string, tpl: string) => invoke<number>("install", { ids, path, tpl }),
@@ -179,8 +180,13 @@ export async function startStore() {
   await listen<string>("student_removed", (e) => {
     const m = new Map(snap.students); m.delete(e.payload); set({ students: m });
   });
+  let thumbBatch: Map<string, string> | null = null;
   await listen<{ id: string; jpeg: string }>("thumb", (e) => {
-    const t = new Map(snap.thumbs); t.set(e.payload.id, `data:image/jpeg;base64,${e.payload.jpeg}`); set({ thumbs: t });
+    if (!thumbBatch) {
+      thumbBatch = new Map();
+      setTimeout(() => { const t = new Map(snap.thumbs); thumbBatch!.forEach((v, k) => t.set(k, v)); thumbBatch = null; set({ thumbs: t }); }, 200);
+    }
+    thumbBatch.set(e.payload.id, `data:image/jpeg;base64,${e.payload.jpeg}`);
   });
   await listen<{ id: string; status: Status }>("status", (e) => {
     const s = snap.students.get(e.payload.id);

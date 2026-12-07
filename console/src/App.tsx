@@ -41,6 +41,7 @@ export function App() {
   const scale = settings?.font_scale || 100;
   useEffect(() => { try { getCurrentWebview().setZoom(scale / 100).catch(() => {}); } catch { /* chạy ngoài ứng dụng */ } }, [scale]);
 
+  useEffect(() => { api.setThumbs(page === "class").catch(() => {}); }, [page]);
   setLang(settings?.lang || "vi");
 
   if (!ready) return <div className="center"><Spinner /></div>;

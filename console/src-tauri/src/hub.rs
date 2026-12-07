@@ -249,6 +249,8 @@ pub struct Hub {
     file_meta: Mutex<HashMap<u64, (u64, String)>>,
     /// file cài phần mềm đang gửi: mã file -> (mã lượt chạy lệnh, dòng lệnh cài có {file})
     installs: Mutex<HashMap<u64, (u64, String)>>,
+    /// Giao diện đang ở trang Lớp học (cần ảnh thu nhỏ); trang khác thì không xin ảnh
+    thumbs_on: AtomicBool,
     /// thời điểm ký lệnh gần nhất (lệnh sau luôn có ts lớn hơn, Helper từ chối lệnh cũ)
     sign_ts: AtomicU64,
     conn_seq: AtomicU64,
@@ -323,7 +325,7 @@ impl Hub {
             app, dir, out_dir, key, fp, acceptor: tokio_rustls::TlsAcceptor::from(srv),
             settings: RwLock::new(settings), students: Mutex::new(students), machines: Mutex::new(machines),
             pending: Mutex::new(HashMap::new()), show: Mutex::new(None), policy: RwLock::new(Policy::default()), overrides: RwLock::new(HashMap::new()),
-            tasks: Mutex::new(tasks), quiz: Mutex::new(None), file_seq: AtomicU64::new(1), file_meta: Mutex::new(HashMap::new()), installs: Mutex::new(HashMap::new()), sign_ts: AtomicU64::new(0), conn_seq: AtomicU64::new(1),
+            tasks: Mutex::new(tasks), quiz: Mutex::new(None), file_seq: AtomicU64::new(1), file_meta: Mutex::new(HashMap::new()), installs: Mutex::new(HashMap::new()), thumbs_on: AtomicBool::new(true), sign_ts: AtomicU64::new(0), conn_seq: AtomicU64::new(1),
             listen_error: RwLock::new(String::new()), res_dir, latest: RwLock::new(None),
         }))
     }
@@ -887,7 +889,7 @@ impl Hub {
             let status = Arc::new(proto::ctrl_bytes(&Ctrl::GetStatus));
             for st in list {
                 if let Some(tx) = st.tx() {
-                    if !st.streaming.load(Ordering::Relaxed) {
+                    if self.thumbs_on.load(Ordering::Relaxed) && !st.streaming.load(Ordering::Relaxed) {
                         let _ = tx.try_send((K_CTRL, thumb.clone()));
                     }
                     let _ = tx.try_send((K_CTRL, status.clone()));
@@ -1096,6 +1098,10 @@ impl Hub {
         let sig = auth::sign_policy(&self.key, &auth::exec_message(&cmd), ts);
         self.send_ctrl(&[st.id.clone()], &Ctrl::Exec { id: batch, cmd, admin: true, ts, sig });
         true
+    }
+
+    pub fn set_thumbs(&self, on: bool) {
+        self.thumbs_on.store(on, Ordering::Relaxed);
     }
 
     pub fn get_software(&self, id: &str) -> usize {

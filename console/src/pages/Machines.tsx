@@ -1,5 +1,5 @@
 import { tr } from "../i18n";
-import { useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { AlertTriangle, CheckCircle2, PackageMinus, PackagePlus, RefreshCw, Search, Server, Terminal } from "lucide-react";
 import { api, displayName, onSoftware, useStore, type Health, type Software, type Student } from "../api";
@@ -70,7 +70,7 @@ export function MachinesPage() {
     try { const id = await f(); setDlg({ k: "results", id, label, ids }); } catch (e) { toast(errText(e), "error"); }
   };
   const needOnline = () => { if (!targets.length) { toast(tr("Chưa có máy học sinh nào trực tuyến"), "error"); return false; } return true; };
-  const toggle = (id: string) => setSel((x) => { const n = new Set(x); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const toggle = useCallback((id: string) => setSel((x) => { const n = new Set(x); if (n.has(id)) n.delete(id); else n.add(id); return n; }), []);
 
   return <>
     <div className="head"><div className="title"><h1>{tr("Quản lý máy")}<small>{online.length}/{all.length}{" "}{tr("trực tuyến")}
@@ -97,23 +97,7 @@ export function MachinesPage() {
               onChange={(e) => setSel(e.target.checked ? new Set(list.map((s) => s.id)) : new Set())} /></th>
             <th>{tr("Máy")}</th><th>{tr("Trạng thái")}</th><th>{tr("Cấu hình")}</th><th>RAM</th><th>{tr("Ổ đĩa")}</th><th>{tr("Phiên bản")}</th><th>{tr("Cảnh báo")}</th>
           </tr></thead>
-          <tbody>{list.map((s) => {
-            const h = s.health; const d = diagnose(s); const on = s.state === "online";
-            const worst = d.find((x) => x.level === "err") ?? d.find((x) => x.level === "warn");
-            return <tr key={s.id} className={`click ${sel.has(s.id) ? "sel" : ""}`} onClick={() => setDetail(s)}>
-              <td onClick={(e) => e.stopPropagation()}><input type="checkbox" className="check" checked={sel.has(s.id)} onChange={() => toggle(s.id)} /></td>
-              <td><b>{displayName(s)}</b><div className="small faint">{s.info.os}</div></td>
-              <td><span className="row"><span className={`dot ${on ? "on" : ""}`} />{on ? tr("Trực tuyến") : tr("Ngoại tuyến")}</span>
-                {on && h && <div className="small faint">{tr("bật từ {0}", dateTime(h.boot_time * 1000))}</div>}</td>
-              <td className="small">{h ? <>{h.cpu || "—"}<div className="faint">{tr("{0} luồng", h.cores)}</div></> : "—"}</td>
-              <td>{h ? <Bar used={h.ram_used} total={h.ram_total} /> : "—"}</td>
-              <td>{h ? <Bar used={h.disk_total - h.disk_free} total={h.disk_total} /> : "—"}</td>
-              <td className="small">{s.info.version || "—"}{s.info.version && s.info.version !== st.version && <div className="warn-t">{tr("bản cũ")}</div>}</td>
-              <td className="small">{worst ? <span className={`row ${worst.level === "err" ? "err" : "warn-t"}`} title={d.map((x) => x.text).join("\n")}>
-                <AlertTriangle size={14} />{d.length > 1 ? tr("{0} vấn đề", d.length) : tr("1 vấn đề")}</span>
-                : <span className="row ok-t"><CheckCircle2 size={14} />{tr("Ổn")}</span>}</td>
-            </tr>;
-          })}</tbody>
+          <tbody>{list.map((s) => <Row key={s.id} s={s} sel={sel.has(s.id)} cur={st.version} onOpen={setDetail} onToggle={toggle} />)}</tbody>
         </table>}
     </div>
     {detail && <MachineDetail s={st.students.get(detail.id) ?? detail} others={chosen.map((x) => x.id)} onClose={() => setDetail(null)}
@@ -125,6 +109,26 @@ export function MachinesPage() {
     {dlg?.k === "results" && <ExecResults id={dlg.id} label={dlg.label} ids={dlg.ids} onClose={() => setDlg(null)} />}
   </>;
 }
+
+const Row = memo(function Row({ s, sel, cur, onOpen, onToggle }: {
+  s: Student; sel: boolean; cur: string; onOpen: (s: Student) => void; onToggle: (id: string) => void;
+}) {
+  const h = s.health; const d = diagnose(s); const on = s.state === "online";
+  const worst = d.find((x) => x.level === "err") ?? d.find((x) => x.level === "warn");
+  return <tr className={`click ${sel ? "sel" : ""}`} onClick={() => onOpen(s)}>
+    <td onClick={(e) => e.stopPropagation()}><input type="checkbox" className="check" checked={sel} onChange={() => onToggle(s.id)} /></td>
+    <td><b>{displayName(s)}</b><div className="small faint">{s.info.os}</div></td>
+    <td><span className="row"><span className={`dot ${on ? "on" : ""}`} />{on ? tr("Trực tuyến") : tr("Ngoại tuyến")}</span>
+      {on && h && <div className="small faint">{tr("bật từ {0}", dateTime(h.boot_time * 1000))}</div>}</td>
+    <td className="small">{h ? <>{h.cpu || "—"}<div className="faint">{tr("{0} luồng", h.cores)}</div></> : "—"}</td>
+    <td>{h ? <Bar used={h.ram_used} total={h.ram_total} /> : "—"}</td>
+    <td>{h ? <Bar used={h.disk_total - h.disk_free} total={h.disk_total} /> : "—"}</td>
+    <td className="small">{s.info.version || "—"}{s.info.version && s.info.version !== cur && <div className="warn-t">{tr("bản cũ")}</div>}</td>
+    <td className="small">{worst ? <span className={`row ${worst.level === "err" ? "err" : "warn-t"}`} title={d.map((x) => x.text).join("\n")}>
+      <AlertTriangle size={14} />{d.length > 1 ? tr("{0} vấn đề", d.length) : tr("1 vấn đề")}</span>
+      : <span className="row ok-t"><CheckCircle2 size={14} />{tr("Ổn")}</span>}</td>
+  </tr>;
+});
 
 function MachineDetail({ s, others, onClose, onUninstall }: {
   s: Student; others: string[]; onClose: () => void; onUninstall: (name: string, ids: string[]) => void;

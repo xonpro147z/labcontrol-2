@@ -2,6 +2,12 @@
 
 Định dạng theo [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/), đánh số phiên bản theo [SemVer](https://semver.org/lang/vi/).
 
+## [3.7.1] – 2026-12-07
+### Sửa lỗi
+- Trang Quản lý máy bị chậm, giật: ảnh thu nhỏ của cả lớp làm vẽ lại toàn trang liên tục.
+  Nay ảnh được gom lại mỗi 0,2 giây, bảng chỉ vẽ lại dòng của máy có thay đổi, và máy giáo viên chỉ xin ảnh thu nhỏ khi đang ở trang Lớp học
+  (đỡ tốn mạng và CPU ở các trang khác).
+
 ## [3.7.0] – 2026-12-07
 ### Thêm
 - Mục **Quản lý máy** ở thanh bên trái: cấu hình từng máy (CPU, RAM, ổ đĩa, hệ điều hành), cảnh báo sức khỏe máy và lý do máy ngoại tuyến
