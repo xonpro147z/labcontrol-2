@@ -23,7 +23,20 @@ function natural(a: string, b: string) {
   return a.localeCompare(b, "vi", { numeric: true, sensitivity: "base" });
 }
 
-const SIZES = { s: "170px", m: "230px", l: "320px" } as const;
+const SIZES = { a: "", s: "170px", m: "230px", l: "320px" } as const;
+
+/** Số cột để n ô vừa khung W×H không phải cuộn (ô ảnh 16:10, khoảng cách 16px). Ô nhỏ thì gọn: chỉ còn tên máy. */
+export function fitGrid(n: number, W: number, H: number): { cols: number; w: number; compact: boolean } {
+  const gap = 16;
+  for (const [extra, min, compact] of [[84, 150, false], [44, 72, true]] as const) {
+    for (let cols = 1; cols <= Math.max(1, n); cols++) {
+      const w = (W - (cols - 1) * gap) / cols;
+      const rows = Math.ceil(n / cols);
+      if (w >= min && rows * (w * 0.625 + extra) + (rows - 1) * gap <= H) return { cols, w: Math.floor(w), compact };
+    }
+  }
+  return { cols: Math.max(1, Math.floor((W + gap) / (72 + gap))), w: 72, compact: true }; // quá nhiều máy: cuộn xuống
+}
 
 export function Classroom({ openSettings, goTasks }: { openSettings: (section: string) => void; goTasks: () => void }) {
   const st = useStore();
@@ -33,7 +46,17 @@ export function Classroom({ openSettings, goTasks }: { openSettings: (section: s
   const [q, setQ] = useState("");
   const [sort, setSort] = useState<"name" | "user" | "status">("name");
   const [view, setView] = useState<View>("grid");
-  const [size, setSize] = useState<keyof typeof SIZES>("m");
+  const [size, setSize] = useState<keyof typeof SIZES>("a");
+  // cỡ "Vừa màn hình": tính lại khi đổi cỡ cửa sổ hoặc số máy
+  const contentRef = useRef<HTMLDivElement>(null);
+  const [box, setBox] = useState({ w: 0, h: 0 });
+  useEffect(() => {
+    const el = contentRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setBox({ w: el.clientWidth - 48, h: el.clientHeight - 36 }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   const [viewer, setViewer] = useState<Student | null>(null);
   const [menu, setMenu] = useState<{ k: MenuKind; a: HTMLElement; s?: Student } | null>(null);
   const [dlg, setDlg] = useState<Dlg | null>(null);
@@ -74,6 +97,9 @@ export function Classroom({ openSettings, goTasks }: { openSettings: (section: s
   const startExec = async (label: string, ids: string[], f: () => Promise<number>) => {
     try { const id = await f(); setDlg({ k: "results", id, label, ids }); } catch (e) { toast(errText(e), "error"); }
   };
+  // chiếu màn hình một học sinh cho các máy còn lại (toàn màn hình, khóa bàn phím chuột như trình chiếu thường)
+  const relay = (s: Student) => run(tr("Đang chiếu màn hình {0} cho cả lớp", displayName(s)),
+    () => api.startRelay(s.id, online.map((x) => x.id), true));
   const wakeUp = (list: Student[]) => run(tr("Đã gửi lệnh mở máy"), () => api.wake(list.map((s) => s.id)));
   // Khóa ngay, không hỏi lại. Mọi máy đang chọn (hoặc cả lớp) đã khóa thì bấm lần nữa để mở khóa.
   const tgtStudents = chosen.length ? chosen : online;
@@ -134,6 +160,7 @@ export function Classroom({ openSettings, goTasks }: { openSettings: (section: s
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
+  const fit = fitGrid(list.length, box.w, box.h);
   const allSelected = list.length > 0 && list.every((s) => sel.has(s.id));
   const openMenu = (k: MenuKind) => (e: React.MouseEvent<HTMLElement>) => setMenu({ k, a: e.currentTarget });
 
@@ -262,8 +289,9 @@ export function Classroom({ openSettings, goTasks }: { openSettings: (section: s
             <option value="name">{tr("Theo tên máy")}</option><option value="user">{tr("Theo học sinh")}</option><option value="status">{tr("Trực tuyến trước")}</option>
           </select>
           {view !== "list" && <div className="seg" title={tr("Cỡ ảnh")}>
-            {(["s", "m", "l"] as const).map((k) => <button key={k} className={size === k ? "active" : ""} onClick={() => setSize(k)}>
-              {k === "s" ? "S" : k === "m" ? "M" : "L"}</button>)}
+            {(["a", "s", "m", "l"] as const).map((k) => <button key={k} className={size === k ? "active" : ""} onClick={() => setSize(k)}
+              title={k === "a" ? tr("Vừa màn hình: thấy hết các máy, không phải cuộn") : undefined}>
+              {k === "a" ? tr("Vừa") : k === "s" ? "S" : k === "m" ? "M" : "L"}</button>)}
           </div>}
           <div className="seg">
             <button className={view === "grid" ? "active" : ""} onClick={() => setView("grid")} title={tr("Lưới màn hình")}><LayoutGrid size={16} /></button>
@@ -273,11 +301,11 @@ export function Classroom({ openSettings, goTasks }: { openSettings: (section: s
         </div>
       </div>
 
-      <div className="content" style={{ ["--tile" as string]: SIZES[size] }}>
+      <div className="content" ref={contentRef} style={{ ["--tile" as string]: size === "a" ? `${fit.w}px` : SIZES[size] }}>
         {tab === "pending" ? <PendingList /> : all.length === 0 ? <Setup openSettings={openSettings} /> :
           view === "grid" ? (
             list.length === 0 ? <Empty icon={<Search size={22} />} title={tr("Không có máy nào khớp")} /> :
-              <div className="grid">{list.map((s) => <Tile key={s.id} s={s} thumb={thumbs.get(s.id)} sel={sel.has(s.id)}
+              <div className={`grid ${size === "a" && fit.compact ? "compact" : ""}`} style={size === "a" ? { gridTemplateColumns: `repeat(${fit.cols}, minmax(0, 1fr))`, gap: 16 } : undefined}>{list.map((s) => <Tile key={s.id} s={s} thumb={thumbs.get(s.id)} sel={sel.has(s.id)}
                 onClick={(e) => pick(s.id, e)} onCheck={() => toggle(s.id)} onOpen={() => s.state === "online" && setViewer(s)} onCtx={ctxMenu(s)} />)}</div>
           ) : view === "plan" ? (
             <SeatPlan list={list} sel={sel} thumbs={thumbs} toggle={toggle} pick={pick} open={(s) => s.state === "online" && setViewer(s)} ctx={ctxMenu} />
@@ -310,6 +338,7 @@ export function Classroom({ openSettings, goTasks }: { openSettings: (section: s
         <div className="mh">{tr("Chiếu màn hình của bạn cho học sinh")}</div>
         <button onClick={() => { setMenu(null); if (needOnline()) run(tr("Đang trình chiếu toàn màn hình"), () => api.startShow(targets, true)); }}><Cast size={16} />{tr("Toàn màn hình (khóa máy học sinh)")}</button>
         <button onClick={() => { setMenu(null); if (needOnline()) run(tr("Đang trình chiếu trong cửa sổ"), () => api.startShow(targets, false)); }}><AppWindow size={16} />{tr("Trong cửa sổ")}</button>
+        <div className="small faint" style={{ padding: "4px 12px" }}>{tr("Muốn chiếu màn hình một học sinh: chuột phải vào máy đó › Chiếu màn hình máy này cho cả lớp.")}</div>
         {showing && <><hr /><button className="danger" onClick={() => { setMenu(null); api.stopShow(); }}><MonitorOff size={16} />{tr("Dừng trình chiếu")}</button></>}
       </Menu>}
       {menu?.k === "web" && <WebMenu anchor={menu.a} onClose={() => setMenu(null)} policy={curPol} scope={scopeLabel} list={settings?.web_list ?? []} allowList={settings?.allow_list ?? []}
@@ -351,6 +380,7 @@ export function Classroom({ openSettings, goTasks }: { openSettings: (section: s
           <div className="mh">{displayName(s)}</div>
           {on && <>
             <button onClick={() => { setMenu(null); setViewer(s); }}><Eye size={16} />{tr("Xem / điều khiển")}</button>
+            <button onClick={() => { setMenu(null); relay(s); }}><Cast size={16} />{tr("Chiếu màn hình máy này cho cả lớp")}</button>
             {s.status?.locked
               ? <button onClick={() => { setMenu(null); unlockNow(id, displayName(s)); }}><Unlock size={16} />{tr("Mở khóa")}</button>
               : <button onClick={() => { setMenu(null); lockNow(id, displayName(s)); }}><Lock size={16} />{tr("Khóa máy")}</button>}
@@ -741,7 +771,7 @@ function RunAppDialog({ note, custom, oses, onClose, onOk, onEdit }: {
 }
 
 // ------------------------------------------------------------------ chạy lệnh / cài phần mềm
-function ExecDialog({ note, oses, onClose, onOk }: { note: string; oses: string[]; onClose: () => void; onOk: (cmd: string, admin: boolean) => unknown }) {
+export function ExecDialog({ note, oses, onClose, onOk }: { note: string; oses: string[]; onClose: () => void; onOk: (cmd: string, admin: boolean) => unknown }) {
   const [cmd, setCmd] = useState("");
   const [admin, setAdmin] = useState(false);
   const win = oses.some((o) => /windows/i.test(o));
@@ -766,7 +796,7 @@ function ExecDialog({ note, oses, onClose, onOk }: { note: string; oses: string[
   </Modal>;
 }
 
-function InstallDialog({ path, students, onClose, onOk }: { path: string; students: Student[]; onClose: () => void; onOk: (ids: string[], tpl: string) => unknown }) {
+export function InstallDialog({ path, students, onClose, onOk }: { path: string; students: Student[]; onClose: () => void; onOk: (ids: string[], tpl: string) => unknown }) {
   const name = path.split(/[\\/]/).pop() ?? path;
   const ext = (name.split(".").pop() ?? "").toLowerCase();
   const forWin = ["exe", "msi", "bat", "cmd"].includes(ext);
@@ -788,7 +818,7 @@ function InstallDialog({ path, students, onClose, onOk }: { path: string; studen
   </Modal>;
 }
 
-function ExecResults({ id, label, ids, onClose }: { id: number; label: string; ids: string[]; onClose: () => void }) {
+export function ExecResults({ id, label, ids, onClose }: { id: number; label: string; ids: string[]; onClose: () => void }) {
   const { students } = useStore();
   const [res, setRes] = useState<Record<string, ExecResult>>({});
   const [open, setOpen] = useState<string | null>(null);

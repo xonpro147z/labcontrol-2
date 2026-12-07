@@ -2,16 +2,17 @@ import { setLang, tr } from "./i18n";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { glassLevel, resolveMode, themeStyle } from "./theme";
 import { useEffect, useState } from "react";
-import { ClipboardList, Heart, History, LayoutGrid, Monitor, Moon, Settings as SettingsIcon, Sun } from "lucide-react";
+import { ClipboardList, Heart, History, LayoutGrid, Monitor, Moon, Server, Settings as SettingsIcon, Sun } from "lucide-react";
 import { api, infos, notices, setSettingsLocal, startStore, useStore } from "./api";
 import { Spinner, toast, Toasts } from "./components/ui";
 import { Transfers } from "./components/Transfers";
 import { Classroom } from "./pages/Classroom";
 import { LogPage } from "./pages/Log";
+import { MachinesPage } from "./pages/Machines";
 import { SettingsModal } from "./pages/Settings";
 import { TasksPage } from "./pages/Tasks";
 
-export type Page = "class" | "tasks" | "log";
+export type Page = "class" | "machines" | "tasks" | "log";
 
 export function App() {
   const [ready, setReady] = useState(false);
@@ -57,6 +58,7 @@ export function App() {
         <div className="logo" title="LabControl"><Monitor size={22} /></div>
         <button className={page === "class" ? "active" : ""} onClick={() => setPage("class")}>
           <LayoutGrid size={21} />{tr("Lớp học")}{pending.length > 0 && <span className="badge-n">{pending.length}</span>}</button>
+        <button className={page === "machines" ? "active" : ""} onClick={() => setPage("machines")}><Server size={21} />{tr("Quản lý máy")}</button>
         <button className={page === "tasks" ? "active" : ""} onClick={() => setPage("tasks")}>
           <ClipboardList size={21} />{tr("Bài & kiểm tra")}{quiz?.running && <span className="badge-n">●</span>}</button>
         <button className={page === "log" ? "active" : ""} onClick={() => setPage("log")}><History size={21} />{tr("Nhật ký")}</button>
@@ -66,6 +68,7 @@ export function App() {
       </nav>
       <main className="main">
         {page === "class" && <Classroom openSettings={(s) => setSettingsOpen(s)} goTasks={() => setPage("tasks")} />}
+        {page === "machines" && <MachinesPage />}
         {page === "tasks" && <TasksPage />}
         {page === "log" && <LogPage />}
       </main>

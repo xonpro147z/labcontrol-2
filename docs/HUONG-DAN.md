@@ -93,7 +93,7 @@ Bố cục: thanh biểu tượng bên trái, **thanh công cụ** phía trên, 
 - Ô tìm theo tên máy, tên học sinh, ứng dụng đang dùng, địa chỉ IP.
 - Sắp xếp theo tên máy, theo học sinh, hoặc máy trực tuyến trước.
 - Ba kiểu xem:
-  - **Lưới màn hình**, cỡ ảnh S/M/L.
+  - **Lưới màn hình**. Cỡ **Vừa** (mặc định) tự sắp xếp để thấy hết các máy trong một màn hình, không phải cuộn; nhiều máy thì ô gọn lại, chỉ còn tên máy. Hoặc chọn cỡ cố định S/M/L.
   - **Sơ đồ phòng**: kéo thả máy vào chỗ ngồi giống phòng thật, thả lên máy khác để đổi chỗ. Nút **Xếp tự động theo tên** xếp nhanh.
   - **Danh sách**: bảng tên máy, học sinh, ứng dụng đang dùng, IP, phiên bản.
 - Chuột phải vào máy:
@@ -162,6 +162,12 @@ Biểu tượng trên ô máy:
 - Chỉ đóng băng tài khoản thường; không áp dụng cho root / Administrator. Cần dịch vụ Helper. Đây không phải đóng băng cả ổ đĩa như Deep Freeze: phần mềm cài vào hệ thống vẫn giữ lại.
 - Windows: nên dùng một tài khoản học sinh riêng (không phải tài khoản quản trị) và tắt tự đăng nhập, để Helper kịp khôi phục trước khi học sinh vào.
 
+### Chiếu màn hình một học sinh cho cả lớp
+
+- Chuột phải vào máy học sinh › **Chiếu màn hình máy này cho cả lớp**, hoặc nút **Chiếu cho cả lớp** trong cửa sổ xem lớn.
+- Các máy khác hiện toàn màn hình máy đó (khóa bàn phím, chuột như trình chiếu thường). Máy nguồn vẫn dùng bình thường.
+- Dừng bằng nút **Đang trình chiếu · Dừng** ở đầu trang hoặc Trình chiếu ▾ › Dừng trình chiếu.
+
 ### Xem lớn và điều khiển
 
 - Bấm đúp vào máy, hoặc nút mũi tên trên ô: cửa sổ mở ra là **điều khiển được ngay** (chuột, bàn phím của giáo viên dùng trên máy học sinh).
@@ -171,6 +177,21 @@ Biểu tượng trên ô máy:
 
 - Máy học sinh không hiện thông báo khi giáo viên xem hoặc điều khiển. Nhà trường nên thông báo cho học sinh biết máy trong phòng có thể được giáo viên xem và điều khiển.
 - LabControl không ghi phím và không lưu ảnh màn hình.
+
+## 3b. Quản lý máy
+
+Mục **Quản lý máy** ở thanh bên trái:
+
+- Bảng mọi máy: trạng thái, hệ điều hành, CPU, RAM, ổ đĩa hệ thống, phiên bản LabControl, **cảnh báo**. Thông tin tự làm mới mỗi phút; máy tắt vẫn giữ thông tin lần cuối.
+- Nút **Cập nhật LabControl**, **Cài phần mềm…**, **Chạy lệnh…** cho các máy đang chọn (không chọn = cả lớp).
+- Bấm vào một máy để xem chi tiết, cảnh báo và **phần mềm đã cài**; bấm **Gỡ** để gỡ phần mềm đó (trên máy này, hoặc cả các máy đang chọn).
+- Cảnh báo và lý do máy ngoại tuyến:
+  - Ổ đĩa hệ thống gần đầy (dưới 2 GB hoặc dưới 5%), RAM gần hết.
+  - LabControl trên máy bị tắt bất thường (crash, tắt bằng Task Manager).
+  - Máy bị tắt / khởi động lại đột ngột (mất điện, giữ nút nguồn, treo máy).
+  - Mất kết nối: *máy ngừng phản hồi* (treo, mất mạng, mất điện) hay *máy đóng kết nối* (tắt máy, đăng xuất, khởi động lại).
+  - Máy chạy liên tục hơn 7 ngày chưa khởi động lại.
+- Gỡ phần mềm dùng lệnh gỡ im lặng của phần mềm đó (Windows) hoặc `apt-get remove` (Linux, chỉ các gói được cài chủ động). Một số bộ gỡ .exe không có chế độ im lặng: lệnh hết giờ sau 15 phút, cần gỡ bằng tay.
 
 ## 4. Bài & kiểm tra
 

@@ -136,6 +136,27 @@ fn handle(st: &Arc<Mutex<State>>, v: Value) -> Result<Value> {
             let f = crate::freeze::set(on, user)?;
             Ok(json!({"ok": true, "freeze": f.state}))
         }
+        "uninstall" => {
+            let name = v["name"].as_str().unwrap_or("");
+            let ts = v["ts"].as_u64().unwrap_or(0);
+            let c = config::load()?;
+            if !auth::verify_policy(&c.teachers, &auth::uninstall_message(name), ts, v["sig"].as_str().unwrap_or("")) {
+                bail!("chữ ký không hợp lệ");
+            }
+            {
+                let mut s = st.lock().unwrap();
+                if ts <= s.last_exec_ts {
+                    bail!("lệnh cũ");
+                }
+                s.last_exec_ts = ts;
+            }
+            if !st.lock().unwrap().service {
+                bail!("máy chưa cài dịch vụ Helper, không gỡ được phần mềm");
+            }
+            let cmd = crate::health::uninstall_cmd(name).ok_or_else(|| anyhow!("không thấy phần mềm “{name}” trên máy này"))?;
+            let (code, output) = crate::sys::run_shell(&cmd, Duration::from_secs(900))?;
+            Ok(json!({"ok": true, "code": code, "output": output}))
+        }
         "exec" => {
             let cmd = v["cmd"].as_str().unwrap_or("");
             let ts = v["ts"].as_u64().unwrap_or(0);

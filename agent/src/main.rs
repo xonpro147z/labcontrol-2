@@ -14,6 +14,7 @@
 mod audio;
 mod config;
 mod freeze;
+mod health;
 mod helper;
 #[macro_use]
 mod i18n;
@@ -176,6 +177,7 @@ fn init_log(file: &str) {
 fn run() -> Result<()> {
     init_log("labcontrol-agent.log");
     lc_core::capture::init_dpi();
+    health::start();
     let id = std::env::var("LABCONTROL_ID").unwrap_or_else(|_| config::hostname().to_lowercase());
     let (outbox, _) = tokio::sync::broadcast::channel::<Ctrl>(64);
     let ob = outbox.clone();
@@ -277,6 +279,7 @@ fn install_helper(exe: &std::path::Path) -> Result<()> {
 /// Khởi động lại Agent bằng bản vừa cài (sau khi cập nhật).
 pub fn restart(ui: &uiman::UiMan) {
     ui.shutdown();
+    health::clean_exit();
     let exe = config::install_path();
     let exe = if exe.exists() { exe } else { std::env::current_exe().unwrap_or(exe) };
     let mut c = std::process::Command::new(&exe);

@@ -343,3 +343,16 @@ textarea.input { height: auto; padding: 10px 12px; resize: vertical; line-height
 .q-img { display: flex; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 10px; box-shadow: 0 0 0 1px var(--line); }
 .q-img img { height: 40px; max-width: 90px; object-fit: contain; border-radius: 6px; }
 .q-prev-img { display: block; max-width: 100%; max-height: 260px; margin: 6px 0; border-radius: 8px; }
+/* ------------------------------------------------ quản lý máy */
+.warn-t { color: var(--warn, #d97706); }
+.ok-t { color: var(--online, #16a34a); }
+.table.kv td:first-child { width: 170px; color: var(--muted, #64748b); }
+.soft-list { max-height: 280px; overflow: auto; display: flex; flex-direction: column; gap: 2px; }
+.soft { padding: 4px 6px; border-radius: 8px; }
+.soft:hover { background: color-mix(in srgb, var(--text) 5%, transparent); }
+.mtools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+/* lưới "Vừa màn hình" khi nhiều máy: ô gọn, chỉ còn tên máy */
+.grid.compact .tile { padding: 4px; }
+.grid.compact .tile .meta { padding: 5px 4px 2px; gap: 5px; }
+.grid.compact .tile .meta .us, .grid.compact .tile .cur-app, .grid.compact .tile .meta .btn { display: none; }
+.grid.compact .tile .meta .nm { font-size: 12px; }

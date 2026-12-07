@@ -2,6 +2,15 @@
 
 Định dạng theo [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/), đánh số phiên bản theo [SemVer](https://semver.org/lang/vi/).
 
+## [3.7.0] – 2026-12-07
+### Thêm
+- Mục **Quản lý máy** ở thanh bên trái: cấu hình từng máy (CPU, RAM, ổ đĩa, hệ điều hành), cảnh báo sức khỏe máy và lý do máy ngoại tuyến
+  (ổ đĩa đầy, RAM gần hết, LabControl bị crash, máy tắt đột ngột, máy ngừng phản hồi), cập nhật LabControl, cài phần mềm, chạy lệnh,
+  xem và **gỡ phần mềm đã cài**.
+- **Chiếu màn hình một học sinh cho cả lớp**: chuột phải vào máy › Chiếu màn hình máy này cho cả lớp.
+- Lưới màn hình cỡ **Vừa** (mặc định): tự sắp xếp để thấy hết các máy trong một màn hình, không phải cuộn.
+- Cần cập nhật máy học sinh lên 3.7.0 để có thông tin cấu hình và gỡ phần mềm.
+
 ## [3.6.0] – 2026-12-07
 ### Thêm
 - **Đóng băng tài khoản học sinh (mức 1)**, Windows và Linux: mỗi lần bật máy, tài khoản học sinh trở về bản mẫu; giữ thư mục BaiLam, TuGiaoVien.

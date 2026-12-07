@@ -60,6 +60,34 @@ pub struct Status {
     pub freeze: String,
 }
 
+/// Cấu hình và tình trạng máy học sinh (Quản lý máy)
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+#[serde(default)]
+pub struct Health {
+    pub cpu: String,
+    pub cores: u32,
+    pub ram_total: u64,
+    pub ram_used: u64,
+    /// ổ hệ thống (C: / thư mục gốc)
+    pub disk_total: u64,
+    pub disk_free: u64,
+    /// thời điểm máy bật (giây, Unix)
+    pub boot_time: u64,
+    /// lần trước LabControl trên máy dừng bất thường: "crash" (máy vẫn chạy) | "power" (máy tắt / mất điện đột ngột) | ""
+    pub last_exit: String,
+    /// thời điểm của lần dừng đó (giây, Unix)
+    pub last_exit_at: u64,
+    /// lúc lấy thông tin (giây, Unix)
+    pub at: u64,
+}
+
+/// Phần mềm đã cài trên máy học sinh
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+pub struct Software {
+    pub name: String,
+    pub version: String,
+}
+
 /// Chính sách giới hạn trên máy học sinh.
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
 pub struct Policy {
@@ -146,6 +174,8 @@ pub enum Ctrl {
     /// Thu bài: Agent gửi từng file (dữ liệu đi bằng K_FILE với cùng id)
     CollectFile { task: String, id: u64, name: String, size: u64 },
     CollectEnd { task: String, files: u32, error: String },
+    Health { health: Health },
+    Software { items: Vec<Software> },
     /// Kết quả chạy lệnh (Exec)
     ExecResult { id: u64, ok: bool, code: i32, output: String },
     /// Kết quả cập nhật phần mềm do máy giáo viên đẩy xuống
@@ -188,6 +218,10 @@ pub enum Ctrl {
     QuizStop { id: String },
     /// Chạy lệnh trên máy học sinh. `admin`: chạy bằng Helper (quyền quản trị), `sig` ký trên exec_message(cmd).
     Exec { id: u64, cmd: String, admin: bool, ts: u64, sig: String },
+    GetHealth,
+    GetSoftware,
+    /// Gỡ phần mềm tên `name` bằng quyền quản trị; kết quả trả bằng ExecResult cùng id. `sig` ký trên uninstall_message(name).
+    Uninstall { id: u64, name: String, ts: u64, sig: String },
     /// Đóng băng (on) / mở băng tài khoản học sinh `user`. `sig` ký trên freeze_message(on, user).
     Freeze { on: bool, user: String, ts: u64, sig: String },
     /// Đổi (hoặc xóa, nếu rỗng) mật khẩu phòng lưu trên máy học sinh. `sig` ký trên "password:<mật khẩu>".

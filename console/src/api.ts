@@ -18,7 +18,16 @@ export interface Student {
   seat: [number, number] | null; label: string;
   /** đã biết địa chỉ MAC: mở máy từ xa được */
   wol?: boolean;
+  health?: Health | null;
+  /** lần mất kết nối gần nhất (ms) và lý do: "timeout" | "closed" | lỗi khác */
+  last_off?: number;
+  off_reason?: string;
 }
+export interface Health {
+  cpu: string; cores: number; ram_total: number; ram_used: number; disk_total: number; disk_free: number;
+  boot_time: number; last_exit: string; last_exit_at: number; at: number;
+}
+export interface Software { name: string; version: string }
 export interface Pending { id: string; name: string; user: string; ip: string; reason: string; at: number }
 export interface Settings {
   teacher_name: string; room: string; room_password: string; accept_new: boolean;
@@ -77,6 +86,10 @@ export const api = {
     return b;
   },
   startShow: (ids: string[], fullscreen: boolean) => invoke("start_show", { ids, fullscreen }),
+  startRelay: (source: string, ids: string[], fullscreen: boolean) => invoke("start_relay", { source, ids, fullscreen }),
+  getSoftware: (id: string) => invoke<number>("get_software", { id }),
+  refreshHealth: () => invoke<number>("refresh_health"),
+  uninstall: (ids: string[], name: string) => invoke<number>("uninstall", { ids, name }),
   stopShow: () => invoke("stop_show"),
   assign: (ids: string[], title: string, text: string) => invoke<Task>("assign", { ids, title, text }),
   collect: (ids: string[], task: string) => invoke<number>("collect", { ids, task }),
@@ -139,6 +152,9 @@ type FrameListener = (id: string, url: string) => void;
 const frameListeners = new Set<FrameListener>();
 export function onFrame(f: FrameListener) { frameListeners.add(f); return () => { frameListeners.delete(f); }; }
 
+const softwareListeners = new Set<(id: string, items: Software[]) => void>();
+export function onSoftware(f: (id: string, items: Software[]) => void) { softwareListeners.add(f); return () => { softwareListeners.delete(f); }; }
+
 export interface ExecResult { id: number; student: string; ok: boolean; code: number; output: string }
 const execListeners = new Set<(r: ExecResult) => void>();
 export function onExecResult(f: (r: ExecResult) => void) { execListeners.add(f); return () => { execListeners.delete(f); }; }
@@ -191,6 +207,7 @@ export async function startStore() {
     if (t.done + t.failed >= t.total) log(tr("Đã gửi “{0}” tới {1} máy: {2}/{3} file thành công", t.label, t.machines, t.done, t.total));
     set({ transfers: list });
   });
+  await listen<{ id: string; items: Software[] }>("software", (e) => softwareListeners.forEach((f) => f(e.payload.id, e.payload.items)));
   await listen<ExecResult>("exec_result", (e) => {
     const r = e.payload;
     if (!r.ok) log(`${snap.students.get(r.student)?.info.name ?? r.student}: ${tr("lệnh lỗi (mã {0})", r.code)} ${r.output.slice(-200)}`, "warn");

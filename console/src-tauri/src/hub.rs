@@ -114,6 +114,11 @@ pub struct Machine {
     pub label: String,
     /// Địa chỉ MAC (Agent 3.5.0 trở lên báo về) để mở máy bằng Wake-on-LAN
     pub macs: Vec<String>,
+    /// Cấu hình / tình trạng lần cuối máy báo về
+    pub health: Option<lc_core::proto::Health>,
+    /// Lần mất kết nối gần nhất (ms) và lý do: "timeout" (không trả lời) | "closed" (máy đóng kết nối) | lỗi khác
+    pub last_off: u64,
+    pub off_reason: String,
 }
 
 type Tx = mpsc::Sender<(u8, Arc<Vec<u8>>)>;
@@ -139,6 +144,9 @@ pub struct StudentDto {
     pub label: String,
     /// Đã biết địa chỉ MAC (mở máy từ xa được)
     pub wol: bool,
+    pub health: Option<lc_core::proto::Health>,
+    pub last_off: u64,
+    pub off_reason: String,
 }
 
 impl Student {
@@ -209,6 +217,8 @@ struct Show {
     stop: Arc<AtomicBool>,
     targets: Arc<RwLock<Vec<String>>>,
     fullscreen: bool,
+    /// Chiếu màn hình máy học sinh này (None = màn hình giáo viên); khung hình nhận được đẩy vào `frames`
+    source: Option<(String, std::sync::mpsc::SyncSender<Vec<u8>>)>,
 }
 
 struct Incoming {
@@ -355,6 +365,7 @@ impl Hub {
             id: s.id.clone(), addr: s.addr.read().unwrap().clone(), info: s.info.read().unwrap().clone(),
             state: if s.online.load(Ordering::Relaxed) { "online".into() } else { "offline".into() },
             status: s.status.read().unwrap().clone(), seat: m.seat, label: m.label, wol: !m.macs.is_empty(),
+            health: m.health, last_off: m.last_off, off_reason: m.off_reason,
         }
     }
 
@@ -698,7 +709,13 @@ impl Hub {
         self.emit_student(&st);
 
         // máy vừa vào lớp: áp dụng trạng thái hiện tại của lớp
+        let _ = tx.try_send((K_CTRL, Arc::new(proto::ctrl_bytes(&Ctrl::GetHealth))));
         let _ = tx.try_send((K_CTRL, Arc::new(proto::ctrl_bytes(&Ctrl::SetLang { lang: self.settings().lang }))));
+        // máy đang được chiếu cho cả lớp vừa nối lại: xin hình lại
+        if self.show.lock().unwrap().as_ref().and_then(|s| s.source.as_ref()).is_some_and(|(id, _)| *id == st.id) {
+            let _ = tx.try_send((K_CTRL, Arc::new(proto::ctrl_bytes(&self.relay_stream()))));
+            st.streaming.store(true, Ordering::Relaxed);
+        }
         let show = self.show.lock().unwrap().as_ref().map(|s| (s.fullscreen, s.targets.read().unwrap().contains(&st.id)));
         if let Some((fs, true)) = show {
             let _ = tx.try_send((K_CTRL, Arc::new(proto::ctrl_bytes(&Ctrl::ShowStart { fullscreen: fs }))));
@@ -739,6 +756,9 @@ impl Hub {
                         let _ = self.app.emit("thumb", json!({"id": st.id, "jpeg": B64.encode(&d)}));
                     }
                     K_STREAM => {
+                        if let Some((_, tx)) = self.show.lock().unwrap().as_ref().and_then(|s| s.source.as_ref()).filter(|(id, _)| *id == st.id) {
+                            let _ = tx.try_send(d.clone()); // máy chiếu chậm thì bỏ khung
+                        }
                         let _ = self.app.emit("frame", json!({"id": st.id, "jpeg": B64.encode(&d)}));
                     }
                     K_FILE if d.len() >= 8 => {
@@ -772,6 +792,15 @@ impl Hub {
                             let (batch, name) = self.file_meta.lock().unwrap().remove(&id).unwrap_or((0, path.clone()));
                             let _ = self.app.emit("file_done", json!({"batch": batch, "student": st.id, "name": name, "ok": ok,
                                                                        "path": path, "error": error}));
+                        }
+                        Ctrl::Health { health } => {
+                            if let Some(m) = self.machines.lock().unwrap().get_mut(&st.id) {
+                                m.health = Some(health);
+                            }
+                            self.emit_student(&st);
+                        }
+                        Ctrl::Software { items } => {
+                            let _ = self.app.emit("software", json!({"id": st.id, "items": items}));
                         }
                         Ctrl::ExecResult { id, ok, code, output } => {
                             let _ = self.app.emit("exec_result", json!({"id": id, "student": st.id, "ok": ok, "code": code, "output": output}));
@@ -828,6 +857,17 @@ impl Hub {
         if mine {
             st.online.store(false, Ordering::Relaxed);
             st.streaming.store(false, Ordering::Relaxed);
+            let reason = match &res {
+                Ok(()) => "closed".to_string(),
+                Err(e) if e.to_string().contains(&l!("máy học sinh không trả lời", "the student computer stopped responding")) => "timeout".into(),
+                Err(e) if e.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::UnexpectedEof) => "closed".into(),
+                Err(e) => format!("{e:#}"),
+            };
+            if let Some(m) = self.machines.lock().unwrap().get_mut(&st.id) {
+                m.last_off = now_ms();
+                m.off_reason = reason;
+            }
+            self.save_machines();
             self.emit_student(&st);
         }
         res
@@ -835,7 +875,12 @@ impl Hub {
 
     // -------------------------------------------------------------- cập nhật ảnh thu nhỏ định kỳ
     async fn poll(self: Arc<Self>) {
+        let mut health_at = Instant::now();
         loop {
+            if health_at.elapsed() > Duration::from_secs(60) {
+                health_at = Instant::now();
+                self.send_ctrl(&self.online_ids(), &Ctrl::GetHealth);
+            }
             let s = self.settings();
             let list: Vec<Arc<Student>> = self.students.lock().unwrap().values().cloned().collect();
             let thumb = Arc::new(proto::ctrl_bytes(&Ctrl::GetThumb { width: s.thumb_width.clamp(160, 800), quality: 55 }));
@@ -901,7 +946,12 @@ impl Hub {
         let data = Arc::new(proto::ctrl_bytes(c));
         let map = self.students.lock().unwrap();
         let mut n = 0;
+        // máy đang được chiếu cho cả lớp: đóng cửa sổ xem không được tắt luồng hình
+        let relay_src = matches!(c, Ctrl::StreamStop).then(|| self.show.lock().unwrap().as_ref().and_then(|s| s.source.as_ref().map(|x| x.0.clone()))).flatten();
         for id in ids {
+            if relay_src.as_ref() == Some(id) {
+                continue;
+            }
             if let Some(st) = map.get(id) {
                 match c {
                     Ctrl::StreamStart { .. } => st.streaming.store(true, Ordering::Relaxed),
@@ -1046,6 +1096,29 @@ impl Hub {
         let sig = auth::sign_policy(&self.key, &auth::exec_message(&cmd), ts);
         self.send_ctrl(&[st.id.clone()], &Ctrl::Exec { id: batch, cmd, admin: true, ts, sig });
         true
+    }
+
+    pub fn get_software(&self, id: &str) -> usize {
+        self.send_ctrl(&[id.to_string()], &Ctrl::GetSoftware)
+    }
+
+    pub fn refresh_health(&self) -> usize {
+        self.send_ctrl(&self.online_ids(), &Ctrl::GetHealth)
+    }
+
+    /// Gỡ phần mềm `name` trên các máy (mỗi máy tự tìm lệnh gỡ của mình). Trả về mã lượt.
+    pub fn uninstall(&self, ids: &[String], name: &str) -> Result<u64> {
+        let id = self.file_seq.fetch_add(1, Ordering::Relaxed);
+        let mut n = 0;
+        for sid in ids {
+            let ts = self.next_ts();
+            let sig = auth::sign_policy(&self.key, &auth::uninstall_message(name), ts);
+            n += self.send_ctrl(&[sid.clone()], &Ctrl::Uninstall { id, name: name.into(), ts, sig });
+        }
+        if n == 0 {
+            bail!("{}", l!("Không có máy nào đang trực tuyến trong các máy đã chọn", "None of the selected computers is online"));
+        }
+        Ok(id)
     }
 
     /// Đóng băng / mở băng tài khoản học sinh đang đăng nhập trên các máy. Trả về số máy đã gửi.
@@ -1365,16 +1438,41 @@ impl Hub {
     }
 
     // -------------------------------------------------------------- trình chiếu màn hình giáo viên
+    fn relay_stream(&self) -> Ctrl {
+        let s = self.settings();
+        Ctrl::StreamStart { width: 1600, fps: s.show_fps.clamp(2, 20), quality: 70 }
+    }
+
+    /// Chiếu màn hình máy học sinh `source` cho các máy `ids` (máy nguồn không tự chiếu cho mình)
+    pub fn start_relay(self: &Arc<Self>, source: String, ids: Vec<String>, fullscreen: bool) -> Result<()> {
+        let online = self.students.lock().unwrap().get(&source).is_some_and(|s| s.online.load(Ordering::Relaxed));
+        if !online {
+            bail!("{}", l!("Máy này đang ngoại tuyến", "This computer is offline"));
+        }
+        let ids: Vec<String> = ids.into_iter().filter(|i| *i != source).collect();
+        self.start_show_from(ids, fullscreen, Some(source))
+    }
+
     pub fn start_show(self: &Arc<Self>, ids: Vec<String>, fullscreen: bool) -> Result<()> {
+        self.start_show_from(ids, fullscreen, None)
+    }
+
+    fn start_show_from(self: &Arc<Self>, ids: Vec<String>, fullscreen: bool, source: Option<String>) -> Result<()> {
         self.stop_show();
         let stop = Arc::new(AtomicBool::new(false));
         let targets = Arc::new(RwLock::new(ids.clone()));
-        *self.show.lock().unwrap() = Some(Show { stop: stop.clone(), targets: targets.clone(), fullscreen });
+        let (ftx, frx) = std::sync::mpsc::sync_channel::<Vec<u8>>(2);
+        let src = source.clone().map(|id| (id, ftx));
+        *self.show.lock().unwrap() = Some(Show { stop: stop.clone(), targets: targets.clone(), fullscreen, source: src });
+        if let Some(id) = &source {
+            self.send_ctrl(&[id.clone()], &self.relay_stream());
+        }
         self.send_ctrl(&ids, &Ctrl::ShowStart { fullscreen });
         let me = self.clone();
         let s = self.settings();
+        let frames = source.is_some().then_some(frx);
         std::thread::spawn(move || {
-            if let Err(e) = me.show_loop(stop, targets, s.show_fps.clamp(2, 30), s.show_quality.clamp(30, 90)) {
+            if let Err(e) = me.show_loop(stop, targets, frames, s.show_fps.clamp(2, 30), s.show_quality.clamp(30, 90)) {
                 me.notice(l!("Trình chiếu dừng: {e:#}", "Presentation stopped: {e:#}"));
                 me.stop_show();
             }
@@ -1384,22 +1482,37 @@ impl Hub {
     }
 
     pub fn stop_show(&self) {
-        if let Some(s) = self.show.lock().unwrap().take() {
+        let cur = self.show.lock().unwrap().take(); // nhả khóa trước khi gửi lệnh (send_ctrl cũng đọc `show`)
+        if let Some(s) = cur {
             s.stop.store(true, Ordering::Relaxed);
             let ids = s.targets.read().unwrap().clone();
             self.send_ctrl(&ids, &Ctrl::ShowStop);
+            if let Some((id, _)) = s.source {
+                self.send_ctrl(&[id], &Ctrl::StreamStop);
+            }
             let _ = self.app.emit("show", false);
         }
     }
 
-    fn show_loop(&self, stop: Arc<AtomicBool>, targets: Arc<RwLock<Vec<String>>>, fps: u32, quality: u8) -> Result<()> {
-        let mut cap = capture::Capturer::new()?;
+    /// `frames`: khung JPEG từ máy học sinh đang được chiếu; None = chụp màn hình giáo viên
+    fn show_loop(&self, stop: Arc<AtomicBool>, targets: Arc<RwLock<Vec<String>>>, frames: Option<std::sync::mpsc::Receiver<Vec<u8>>>,
+                 fps: u32, quality: u8) -> Result<()> {
+        let mut cap = if frames.is_none() { Some(capture::Capturer::new()?) } else { None };
         let mut enc = img::TileEncoder::new();
         let period = Duration::from_millis(1000 / fps as u64);
         let mut last_key = Instant::now() - Duration::from_secs(60);
         while !stop.load(Ordering::Relaxed) {
             let t0 = Instant::now();
-            let f = cap.capture()?;
+            let f = match (&mut cap, &frames) {
+                (Some(c), _) => c.capture()?,
+                (None, Some(rx)) => {
+                    let Ok(jpg) = rx.recv_timeout(Duration::from_millis(500)) else { continue };
+                    let Ok((width, height, mut px)) = img::decode_rgba(&jpg) else { continue };
+                    px.chunks_exact_mut(4).for_each(|p| p.swap(0, 2)); // RGBA -> BGRA
+                    capture::Frame { width, height, bgra: px }
+                }
+                _ => unreachable!(),
+            };
             let f = if f.width > 1920 { img::downscale(&f, 1920) } else { f };
             // khung đầy đủ mỗi 2 giây để máy vào sau / máy bị rớt gói vẫn có hình đúng
             let key = last_key.elapsed() > Duration::from_secs(2);

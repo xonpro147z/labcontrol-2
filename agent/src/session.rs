@@ -179,6 +179,27 @@ async fn handle(
 ) -> Result<()> {
     match c {
         Ctrl::Ping => tx.send((K_CTRL, proto::ctrl_bytes(&Ctrl::Pong))).await?,
+        Ctrl::GetHealth => {
+            let health = tokio::task::spawn_blocking(crate::health::collect).await.unwrap_or_default();
+            send_ctrl(tx, &Ctrl::Health { health });
+        }
+        Ctrl::GetSoftware => {
+            let items = tokio::task::spawn_blocking(|| crate::health::programs().into_iter().map(|(s, _)| s).collect()).await.unwrap_or_default();
+            send_ctrl(tx, &Ctrl::Software { items });
+        }
+        Ctrl::Uninstall { id, name, ts, sig } => {
+            let tx = tx.clone();
+            tokio::spawn(async move {
+                let res = match helper::machine_wait(json!({"op": "uninstall", "name": name, "ts": ts, "sig": sig}), Duration::from_secs(960)).await {
+                    Ok(v) => {
+                        let code = v["code"].as_i64().unwrap_or(-1) as i32;
+                        Ctrl::ExecResult { id, ok: code == 0, code, output: v["output"].as_str().unwrap_or("").to_string() }
+                    }
+                    Err(e) => Ctrl::ExecResult { id, ok: false, code: -1, output: format!("{e:#}") },
+                };
+                let _ = tx.send((K_CTRL, proto::ctrl_bytes(&res))).await;
+            });
+        }
         Ctrl::GetStatus => {
             let (app, title) = tokio::task::spawn_blocking(sys::active_window).await.unwrap_or_default();
             let pol = sh.guard.current();

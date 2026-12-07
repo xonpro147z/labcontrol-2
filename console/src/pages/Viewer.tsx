@@ -1,11 +1,13 @@
 import { tr } from "../i18n";
 import { useEffect, useRef, useState } from "react";
-import { Lock, MessageSquare, MousePointer2, Unlock, X } from "lucide-react";
-import { api, displayName, onFrame, type Student } from "../api";
+import { Cast, Lock, MessageSquare, MousePointer2, Unlock, X } from "lucide-react";
+import { api, displayName, onFrame, useStore, type Student } from "../api";
+import { errText, toast } from "../components/ui";
 
 /** Xem lớn và điều khiển một máy học sinh (mở ra là điều khiển ngay). */
 export function Viewer({ s, onClose }: { s: Student; onClose: () => void }) {
   const [url, setUrl] = useState<string>("");
+  const { students } = useStore();
   // mở là điều khiển luôn; bấm "Thôi điều khiển" để chỉ xem
   const [ctl, setCtl] = useState(true);
   const img = useRef<HTMLImageElement>(null);
@@ -46,6 +48,10 @@ export function Viewer({ s, onClose }: { s: Student; onClose: () => void }) {
           <button className="btn sm" style={ctl ? { background: "#dc2626", color: "#fff", borderColor: "#dc2626" } : {}}
                   onClick={() => setCtl(!ctl)}>
             <MousePointer2 size={14} />{ctl ? tr("Thôi điều khiển") : tr("Điều khiển")}</button>
+          <button className="btn sm" title={tr("Chiếu màn hình máy này cho cả lớp")} onClick={() => {
+            const ids = [...students.values()].filter((x) => x.state === "online").map((x) => x.id);
+            api.startRelay(s.id, ids, true).then(() => toast(tr("Đang chiếu màn hình {0} cho cả lớp", displayName(s))), (e) => toast(errText(e), "error"));
+          }}><Cast size={14} />{tr("Chiếu cho cả lớp")}</button>
           <button className="btn sm" onClick={() => api.send([s.id], { t: "lock", message: tr("Máy đã bị giáo viên khóa") })}><Lock size={14} />{tr("Khóa")}</button>
           <button className="btn sm" onClick={() => api.send([s.id], { t: "unlock" })}><Unlock size={14} />{tr("Mở khóa")}</button>
           <button className="btn sm" onClick={() => {

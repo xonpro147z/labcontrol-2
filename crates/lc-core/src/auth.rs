@@ -112,6 +112,11 @@ pub fn exec_message(cmd: &str) -> String {
     format!("exec:{cmd}")
 }
 
+/// Nội dung được ký khi gỡ phần mềm trên máy học sinh
+pub fn uninstall_message(name: &str) -> String {
+    format!("uninstall:{name}")
+}
+
 /// Nội dung được ký khi đóng băng / mở băng tài khoản học sinh
 pub fn freeze_message(on: bool, user: &str) -> String {
     format!("freeze:{on}:{user}")
