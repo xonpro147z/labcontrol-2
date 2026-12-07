@@ -21,6 +21,16 @@ export function tr(key: string, ...args: unknown[]): string {
 }
 
 const EN: Record<string, string> = {
+  "Chọn phần mềm cần gỡ": "Choose software to remove",
+  "Gỡ phần mềm trên máy học sinh": "Remove software from student computers",
+  "Gỡ phần mềm…": "Remove software…",
+  "Gỡ “{0}” trên {1} máy": "Remove “{0}” on {1} computers",
+  "Không có phần mềm nào khớp.": "No matching software.",
+  "Máy dùng LabControl cũ (cần {0}): hãy cập nhật máy này trước": "Outdated LabControl (needs {0}): update this computer first",
+  "{0} máy": "{0} computers",
+  "{0} máy dùng LabControl cũ hơn 3.6.0 chưa cài phần mềm từ xa được: hãy bấm Cập nhật cho các máy đó trước.": "{0} computers run LabControl older than 3.6.0 and cannot install software remotely: update them first.",
+  "{0} máy dùng LabControl cũ hơn 3.7.0 chưa gỡ phần mềm từ xa được: hãy bấm Cập nhật cho các máy đó trước.": "{0} computers run LabControl older than 3.7.0 and cannot remove software remotely: update them first.",
+  "Đã nhận {0}/{1} máy": "Received {0}/{1} computers",
   "1 vấn đề": "1 issue",
   "Chiếu cho cả lớp": "Show to class",
   "Chiếu màn hình máy này cho cả lớp": "Show this screen to the class",

@@ -251,6 +251,8 @@ pub struct Hub {
     installs: Mutex<HashMap<u64, (u64, String)>>,
     /// Giao diện đang ở trang Lớp học (cần ảnh thu nhỏ); trang khác thì không xin ảnh
     thumbs_on: AtomicBool,
+    /// Số máy nhận file / bản cập nhật cùng lúc (gửi cho cả lớp cùng lúc làm nghẽn mạng, máy bị coi là mất kết nối)
+    xfer_slots: Arc<tokio::sync::Semaphore>,
     /// thời điểm ký lệnh gần nhất (lệnh sau luôn có ts lớn hơn, Helper từ chối lệnh cũ)
     sign_ts: AtomicU64,
     conn_seq: AtomicU64,
@@ -325,7 +327,7 @@ impl Hub {
             app, dir, out_dir, key, fp, acceptor: tokio_rustls::TlsAcceptor::from(srv),
             settings: RwLock::new(settings), students: Mutex::new(students), machines: Mutex::new(machines),
             pending: Mutex::new(HashMap::new()), show: Mutex::new(None), policy: RwLock::new(Policy::default()), overrides: RwLock::new(HashMap::new()),
-            tasks: Mutex::new(tasks), quiz: Mutex::new(None), file_seq: AtomicU64::new(1), file_meta: Mutex::new(HashMap::new()), installs: Mutex::new(HashMap::new()), thumbs_on: AtomicBool::new(true), sign_ts: AtomicU64::new(0), conn_seq: AtomicU64::new(1),
+            tasks: Mutex::new(tasks), quiz: Mutex::new(None), file_seq: AtomicU64::new(1), file_meta: Mutex::new(HashMap::new()), installs: Mutex::new(HashMap::new()), thumbs_on: AtomicBool::new(true), xfer_slots: Arc::new(tokio::sync::Semaphore::new(4)), sign_ts: AtomicU64::new(0), conn_seq: AtomicU64::new(1),
             listen_error: RwLock::new(String::new()), res_dir, latest: RwLock::new(None),
         }))
     }
@@ -551,14 +553,16 @@ impl Hub {
             n += 1;
             let me = self.clone();
             let name = info.name.clone();
+            let slots = self.xfer_slots.clone();
             tauri::async_runtime::spawn(async move {
                 let r: Result<()> = async {
+                    let _slot = slots.acquire_owned().await?;
                     tx.send((K_CTRL, Arc::new(proto::ctrl_bytes(&begin)))).await?;
-                    for chunk in data.chunks(256 * 1024) {
+                    for chunk in data.chunks(64 * 1024) {
                         let mut c = Vec::with_capacity(chunk.len() + 8);
                         c.extend_from_slice(&id.to_be_bytes());
                         c.extend_from_slice(chunk);
-                        tx.send((K_FILE, Arc::new(c))).await?;
+                        send_bulk(&tx, c).await?;
                     }
                     tx.send((K_CTRL, Arc::new(proto::ctrl_bytes(&Ctrl::UpdateEnd { id })))).await?;
                     Ok(())
@@ -1423,6 +1427,7 @@ impl Hub {
     }
 
     async fn send_one(&self, st: &Student, p: &Path, name: &str, fid: u64) -> Result<()> {
+        let _slot = self.xfer_slots.clone().acquire_owned().await?;
         let tx = st.tx().ok_or_else(|| anyhow!("{}", l!("máy đã mất kết nối", "the computer disconnected")))?;
         let mut f = tokio::fs::File::open(p).await.map_err(|e| anyhow!("{}", l!("không mở được file: {e}", "cannot open the file: {e}")))?;
         let size = f.metadata().await?.len();
@@ -1437,7 +1442,7 @@ impl Hub {
             let mut chunk = Vec::with_capacity(n + 8);
             chunk.extend_from_slice(&fid.to_be_bytes());
             chunk.extend_from_slice(&buf[..n]);
-            tx.send((K_FILE, Arc::new(chunk))).await.map_err(|_| anyhow!("{}", l!("máy đã mất kết nối", "the computer disconnected")))?;
+            send_bulk(&tx, chunk).await.map_err(|_| anyhow!("{}", l!("máy đã mất kết nối", "the computer disconnected")))?;
         }
         tx.send((K_CTRL, Arc::new(proto::ctrl_bytes(&Ctrl::FileEnd { id: fid })))).await.map_err(|_| anyhow!("{}", l!("máy đã mất kết nối", "the computer disconnected")))?;
         Ok(())
@@ -1598,6 +1603,18 @@ fn expand_paths(paths: &[String]) -> Result<Vec<(PathBuf, String, u64)>> {
 }
 
 /// Bỏ đáp án trước khi gửi đề xuống máy học sinh
+/// Gửi một gói dữ liệu file, chỉ khi hàng đợi của máy còn trống nhiều: lệnh hỏi trạng thái / ảnh thu nhỏ luôn
+/// chen được vào, máy học sinh vẫn trả lời đều nên không bị coi là mất kết nối khi đang nhận file lớn.
+async fn send_bulk(tx: &Tx, chunk: Vec<u8>) -> Result<()> {
+    while tx.capacity() < 40 {
+        if tx.is_closed() {
+            bail!("mất kết nối");
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    tx.send((K_FILE, Arc::new(chunk))).await.map_err(|_| anyhow!("mất kết nối"))
+}
+
 /// Đề riêng của một máy: trộn theo hoán vị đã lưu, bỏ đáp án
 fn personal(q: &Quiz, r: &QuizResult) -> Quiz {
     let mut out = strip(q);

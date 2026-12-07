@@ -356,3 +356,4 @@ textarea.input { height: auto; padding: 10px 12px; resize: vertical; line-height
 .grid.compact .tile .meta { padding: 5px 4px 2px; gap: 5px; }
 .grid.compact .tile .meta .us, .grid.compact .tile .cur-app, .grid.compact .tile .meta .btn { display: none; }
 .grid.compact .tile .meta .nm { font-size: 12px; }
+.soft.sel { background: color-mix(in srgb, var(--accent) 14%, transparent); }

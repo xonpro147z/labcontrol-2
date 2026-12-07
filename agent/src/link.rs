@@ -36,6 +36,9 @@ pub async fn run(sh: Arc<Shared>) -> Result<()> {
     let sock = Arc::new(UdpSocket::bind("0.0.0.0:0").await?);
     sock.set_broadcast(true)?;
     let active: Arc<Mutex<HashSet<SocketAddr>>> = Default::default();
+    // máy giáo viên đang nối (theo mã giáo viên): máy giáo viên trả lời từ hai địa chỉ (dây mạng + Wi-Fi...)
+    // thì chỉ nối một lần, nếu không hai phiên sẽ thay nhau đá nhau ra
+    let teachers_on: Arc<Mutex<HashSet<String>>> = Default::default();
     // máy giáo viên vừa từ chối (sai mật khẩu...) thì chờ một lúc mới thử lại
     // mã giáo viên -> (chờ tới lúc, số lần thất bại liên tiếp)
     let backoff: Arc<Mutex<HashMap<String, (Instant, u32)>>> = Default::default();
@@ -105,11 +108,11 @@ pub async fn run(sh: Arc<Shared>) -> Result<()> {
             }
         }
         let addr = SocketAddr::new(from.ip(), if d.port == 0 { TEACHER_PORT } else { d.port });
-        if active.lock().unwrap().contains(&addr) {
+        if active.lock().unwrap().contains(&addr) || !teachers_on.lock().unwrap().insert(d.teacher.clone()) {
             continue;
         }
         active.lock().unwrap().insert(addr);
-        let (sh, active, backoff) = (sh.clone(), active.clone(), backoff.clone());
+        let (sh, active, backoff, teachers_on) = (sh.clone(), active.clone(), backoff.clone(), teachers_on.clone());
         tokio::spawn(async move {
             tracing::info!("Nối tới máy giáo viên {} ({addr})", d.name);
             match connect(addr, &sh).await {
@@ -126,6 +129,7 @@ pub async fn run(sh: Arc<Shared>) -> Result<()> {
                 }
             }
             active.lock().unwrap().remove(&addr);
+            teachers_on.lock().unwrap().remove(&d.teacher);
         });
     }
 }

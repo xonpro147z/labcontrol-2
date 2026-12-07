@@ -7,7 +7,7 @@ import {
 } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { api, displayName, NO_POLICY, onExecResult, useStore, type ExecResult, type Policy, type Student } from "../api";
+import { api, atLeast, displayName, execResults, NO_POLICY, onExecResult, useStore, type ExecResult, type Policy, type Student } from "../api";
 import { Confirm, Empty, Menu, Modal, Switch, errText, time, toast } from "../components/ui";
 import { Viewer } from "./Viewer";
 
@@ -805,12 +805,15 @@ export function InstallDialog({ path, students, onClose, onOk }: { path: string;
     : ext === "sh" || ext === "run" ? "sh {file}" : ext === "bat" || ext === "cmd" ? "{file}" : "{file}";
   const [tpl, setTpl] = useState(def);
   const isWin = (s: Student) => /windows/i.test(s.info.platform || s.info.os);
-  const ids = students.filter((s) => (forWin ? isWin(s) : forLinux ? !isWin(s) : true)).map((s) => s.id);
+  const fit = students.filter((s) => (forWin ? isWin(s) : forLinux ? !isWin(s) : true));
+  const old = fit.filter((s) => !atLeast(s.info.version, "3.6.0"));
+  const ids = fit.filter((s) => atLeast(s.info.version, "3.6.0")).map((s) => s.id);
   return <Modal title={tr("Cài phần mềm lên máy học sinh")} onClose={onClose} footer={<>
     <button className="btn" onClick={onClose}>{tr("Hủy")}</button>
     <button className="btn primary" disabled={!ids.length || !tpl.includes("{file}")} onClick={() => onOk(ids, tpl)}><PackagePlus size={14} />{tr("Cài cho {0} máy", ids.length)}</button></>}>
     <div className="field"><label>{tr("File cài")}</label><div className="code-box">{name}</div>
-      {(forWin || forLinux) && ids.length < students.length && <span className="hint">{forWin ? tr("File cho Windows: chỉ gửi tới {0} máy Windows.", ids.length) : tr("File cho Linux: chỉ gửi tới {0} máy Linux.", ids.length)}</span>}</div>
+      {old.length > 0 && <span className="err small">{tr("{0} máy dùng LabControl cũ hơn 3.6.0 chưa cài phần mềm từ xa được: hãy bấm Cập nhật cho các máy đó trước.", old.length)}</span>}
+      {(forWin || forLinux) && fit.length < students.length && <span className="hint">{forWin ? tr("File cho Windows: chỉ gửi tới {0} máy Windows.", ids.length) : tr("File cho Linux: chỉ gửi tới {0} máy Linux.", ids.length)}</span>}</div>
     <div className="field"><label>{tr("Lệnh cài (quyền quản trị)")}</label>
       <input className="input mono" value={tpl} onChange={(e) => setTpl(e.target.value)} />
       <span className="hint">{tr("{file} là đường dẫn file cài trên máy học sinh. Bộ cài .exe mỗi hãng một kiểu chạy im lặng: thường /S (NSIS), /VERYSILENT (Inno Setup), /quiet hoặc /silent. Xem trang của nhà phát triển nếu cài không được.")}</span></div>
@@ -818,12 +821,18 @@ export function InstallDialog({ path, students, onClose, onOk }: { path: string;
   </Modal>;
 }
 
-export function ExecResults({ id, label, ids, onClose }: { id: number; label: string; ids: string[]; onClose: () => void }) {
+export function ExecResults({ id, label, ids, min = "3.6.0", onClose }: { id: number; label: string; ids: string[]; min?: string; onClose: () => void }) {
   const { students } = useStore();
-  const [res, setRes] = useState<Record<string, ExecResult>>({});
+  // máy dùng bản cũ không hiểu lệnh này: báo ngay thay vì chờ mãi
+  const old = new Set(ids.filter((i) => !atLeast(students.get(i)?.info.version ?? "", min)));
+  const [res, setRes] = useState<Record<string, ExecResult>>(() => Object.fromEntries(execResults(id).map((r) => [r.student, r])));
   const [open, setOpen] = useState<string | null>(null);
-  useEffect(() => onExecResult((r) => { if (r.id === id) setRes((x) => ({ ...x, [r.student]: r })); }), [id]);
-  const done = Object.keys(res).length;
+  useEffect(() => {
+    const off = onExecResult((r) => { if (r.id === id) setRes((x) => ({ ...x, [r.student]: r })); });
+    setRes((x) => ({ ...Object.fromEntries(execResults(id).map((r) => [r.student, r])), ...x })); // kết quả tới trước khi kịp đăng ký
+    return off;
+  }, [id]);
+  const done = Object.keys(res).length + [...old].filter((i) => !res[i]).length;
   const ok = Object.values(res).filter((r) => r.ok).length;
   return <Modal title={tr("Kết quả: {0}", label)} onClose={onClose} wide footer={<button className="btn primary" onClick={onClose}>{tr("Đóng")}</button>}>
     <div className="row"><b>{tr("Xong {0}/{1} máy", done, ids.length)}</b><span className="small muted">· {tr("thành công {0}, lỗi {1}", ok, done - ok)}</span>
@@ -832,7 +841,8 @@ export function ExecResults({ id, label, ids, onClose }: { id: number; label: st
       <tbody>{ids.map((sid) => {
         const s = students.get(sid); const r = res[sid];
         return <tr key={sid}><td><b>{s ? displayName(s) : sid}</b></td>
-          <td>{!r ? <span className="muted">{tr("đang chạy...")}</span> : r.ok ? <span style={{ color: "var(--online)" }}>{tr("Thành công")}</span>
+          <td>{!r && old.has(sid) ? <span className="err">{tr("Máy dùng LabControl cũ (cần {0}): hãy cập nhật máy này trước", min)}</span>
+            : !r ? <span className="muted">{tr("đang chạy...")}</span> : r.ok ? <span style={{ color: "var(--online)" }}>{tr("Thành công")}</span>
             : <span className="err">{r.code === -1 ? tr("Lỗi") : tr("Lỗi (mã {0})", r.code)}</span>}
             {open === sid && r && <pre className="exec-out">{r.output || tr("(không có nội dung)")}</pre>}</td>
           <td>{r && <button className="btn sm ghost" onClick={() => setOpen(open === sid ? null : sid)}>{open === sid ? tr("Ẩn") : tr("Xem")}</button>}</td></tr>;

@@ -158,6 +158,9 @@ export function onSoftware(f: (id: string, items: Software[]) => void) { softwar
 
 export interface ExecResult { id: number; student: string; ok: boolean; code: number; output: string }
 const execListeners = new Set<(r: ExecResult) => void>();
+/** Kết quả đã nhận theo lượt chạy: lệnh nhanh có thể xong trước khi cửa sổ kết quả kịp mở */
+const execSeen = new Map<number, ExecResult[]>();
+export function execResults(id: number) { return execSeen.get(id) ?? []; }
 export function onExecResult(f: (r: ExecResult) => void) { execListeners.add(f); return () => { execListeners.delete(f); }; }
 
 export function dismissTransfer(batch: number) {
@@ -217,6 +220,7 @@ export async function startStore() {
   await listen<ExecResult>("exec_result", (e) => {
     const r = e.payload;
     if (!r.ok) log(`${snap.students.get(r.student)?.info.name ?? r.student}: ${tr("lệnh lỗi (mã {0})", r.code)} ${r.output.slice(-200)}`, "warn");
+    execSeen.set(r.id, [...(execSeen.get(r.id) ?? []), r]);
     execListeners.forEach((f) => f(r));
   });
   await listen<string>("notice", (e) => { log(e.payload, "warn"); notices.forEach((f) => f(e.payload)); });
@@ -251,6 +255,14 @@ export function clearCollect(task: string) {
   const c = { ...snap.collects };
   delete c[task];
   set({ collects: c });
+}
+
+/** Bản LabControl trên máy học sinh có mới bằng `min` không ("3.6.0") */
+export function atLeast(v: string, min: string) {
+  const p = (x: string) => x.split(/[.-]/).map((n) => parseInt(n) || 0);
+  const [a, b] = [p(v || "0"), p(min)];
+  for (let i = 0; i < 3; i++) if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0);
+  return true;
 }
 
 export function displayName(s: Student) {

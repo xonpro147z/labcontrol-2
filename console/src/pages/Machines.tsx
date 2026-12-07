@@ -2,7 +2,7 @@ import { tr } from "../i18n";
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { AlertTriangle, CheckCircle2, PackageMinus, PackagePlus, RefreshCw, Search, Server, Terminal } from "lucide-react";
-import { api, displayName, onSoftware, useStore, type Health, type Software, type Student } from "../api";
+import { api, atLeast, displayName, onSoftware, useStore, type Health, type Software, type Student } from "../api";
 import { Empty, Modal, dateTime, errText, toast } from "../components/ui";
 import { ExecDialog, ExecResults, InstallDialog } from "./Classroom";
 
@@ -56,7 +56,7 @@ export function MachinesPage() {
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [q, setQ] = useState("");
   const [detail, setDetail] = useState<Student | null>(null);
-  const [dlg, setDlg] = useState<null | { k: "exec" } | { k: "install"; path: string } | { k: "results"; id: number; label: string; ids: string[] }>(null);
+  const [dlg, setDlg] = useState<null | { k: "exec" } | { k: "install"; path: string } | { k: "uninstall" } | { k: "results"; id: number; label: string; ids: string[]; min?: string }>(null);
 
   const list = all.filter((s) => !q.trim() || [displayName(s), s.info.name, s.info.os, s.health?.cpu, s.addr].some((x) => (x || "").toLowerCase().includes(q.toLowerCase())));
   const online = all.filter((s) => s.state === "online");
@@ -66,8 +66,8 @@ export function MachinesPage() {
   const outdated = (chosen.length ? chosen : online).filter((s) => s.info.version && s.info.version !== st.version);
   const problems = all.filter((s) => diagnose(s).some((d) => d.level === "err")).length;
 
-  const run = async (label: string, ids: string[], f: () => Promise<number>) => {
-    try { const id = await f(); setDlg({ k: "results", id, label, ids }); } catch (e) { toast(errText(e), "error"); }
+  const run = async (label: string, ids: string[], f: () => Promise<number>, min?: string) => {
+    try { const id = await f(); setDlg({ k: "results", id, label, ids, min }); } catch (e) { toast(errText(e), "error"); }
   };
   const needOnline = () => { if (!targets.length) { toast(tr("Chưa có máy học sinh nào trực tuyến"), "error"); return false; } return true; };
   const toggle = useCallback((id: string) => setSel((x) => { const n = new Set(x); if (n.has(id)) n.delete(id); else n.add(id); return n; }), []);
@@ -85,6 +85,7 @@ export function MachinesPage() {
           const f = await open({ multiple: false, title: tr("Chọn file cài đặt (.exe, .msi cho Windows; .deb, .sh cho Linux)") });
           if (f) setDlg({ k: "install", path: String(f) });
         }}><PackagePlus size={15} />{tr("Cài phần mềm…")}</button>
+        <button className="btn" onClick={() => needOnline() && setDlg({ k: "uninstall" })}><PackageMinus size={15} />{tr("Gỡ phần mềm…")}</button>
         <button className="btn" onClick={() => needOnline() && setDlg({ k: "exec" })}><Terminal size={15} />{tr("Chạy lệnh…")}</button>
         <button className="btn" onClick={() => { api.refreshHealth(); toast(tr("Đang lấy lại thông tin các máy")); }}><RefreshCw size={15} />{tr("Làm mới")}</button>
         <span className="small muted">{note}</span>
@@ -101,13 +102,51 @@ export function MachinesPage() {
         </table>}
     </div>
     {detail && <MachineDetail s={st.students.get(detail.id) ?? detail} others={chosen.map((x) => x.id)} onClose={() => setDetail(null)}
-      onUninstall={(name, ids) => run(tr("Gỡ {0}", name), ids, () => api.uninstall(ids, name))} />}
+      onUninstall={(name, ids) => run(tr("Gỡ {0}", name), ids, () => api.uninstall(ids, name), "3.7.0")} />}
+    {dlg?.k === "uninstall" && <UninstallDialog students={online.filter((s) => targets.includes(s.id))} note={note} onClose={() => setDlg(null)}
+      onOk={(name, ids) => run(tr("Gỡ {0}", name), ids, () => api.uninstall(ids, name), "3.7.0")} />}
     {dlg?.k === "exec" && <ExecDialog note={note} oses={online.filter((s) => targets.includes(s.id)).map((s) => s.info.os)}
       onClose={() => setDlg(null)} onOk={(cmd, admin) => run(cmd, targets, () => api.exec(targets, cmd, admin))} />}
     {dlg?.k === "install" && <InstallDialog path={dlg.path} students={online.filter((s) => targets.includes(s.id))} onClose={() => setDlg(null)}
       onOk={(ids, tpl) => run(dlg.path.split(/[\\/]/).pop()!, ids, () => api.install(ids, dlg.path, tpl))} />}
-    {dlg?.k === "results" && <ExecResults id={dlg.id} label={dlg.label} ids={dlg.ids} onClose={() => setDlg(null)} />}
+    {dlg?.k === "results" && <ExecResults id={dlg.id} label={dlg.label} ids={dlg.ids} min={dlg.min} onClose={() => setDlg(null)} />}
   </>;
+}
+
+/** Gỡ phần mềm trên nhiều máy: gom danh sách phần mềm của các máy, chọn một phần mềm, gỡ trên mọi máy có nó */
+function UninstallDialog({ students, note, onClose, onOk }: { students: Student[]; note: string; onClose: () => void; onOk: (name: string, ids: string[]) => void }) {
+  const ok = students.filter((s) => atLeast(s.info.version, "3.7.0"));
+  const old = students.length - ok.length;
+  const [have, setHave] = useState<Record<string, Software[]>>({});
+  const [q, setQ] = useState("");
+  const [pick, setPick] = useState<string | null>(null);
+  useEffect(() => {
+    const off = onSoftware((id, items) => setHave((x) => ({ ...x, [id]: items })));
+    ok.forEach((s) => api.getSoftware(s.id));
+    return off;
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const got = Object.keys(have).length;
+  // tên phần mềm -> các máy có nó
+  const by = new Map<string, string[]>();
+  for (const [id, items] of Object.entries(have)) for (const x of items) by.set(x.name, [...(by.get(x.name) ?? []), id]);
+  const names = [...by.keys()].filter((n) => n.toLowerCase().includes(q.toLowerCase())).sort((a, b) => a.localeCompare(b));
+  const ids = pick ? by.get(pick) ?? [] : [];
+  return <Modal title={tr("Gỡ phần mềm trên máy học sinh")} onClose={onClose} wide footer={<>
+    <span className="small muted" style={{ marginRight: "auto" }}>{note}</span>
+    <button className="btn" onClick={onClose}>{tr("Hủy")}</button>
+    <button className="btn solid-danger" disabled={!pick} onClick={() => { onOk(pick!, ids); }}><PackageMinus size={14} />
+      {pick ? tr("Gỡ “{0}” trên {1} máy", pick, ids.length) : tr("Chọn phần mềm cần gỡ")}</button></>}>
+    {old > 0 && <div className="err small">{tr("{0} máy dùng LabControl cũ hơn 3.7.0 chưa gỡ phần mềm từ xa được: hãy bấm Cập nhật cho các máy đó trước.", old)}</div>}
+    <div className="row"><div className="search grow"><Search size={15} /><input placeholder={tr("Tìm phần mềm...")} value={q} onChange={(e) => setQ(e.target.value)} /></div>
+      <span className="small muted">{got < ok.length ? <span className="row"><div className="spinner" />{tr("Đã nhận {0}/{1} máy", got, ok.length)}</span> : tr("{0} máy", got)}</span></div>
+    <div className="soft-list" style={{ maxHeight: 380 }}>
+      {names.length === 0 && got === ok.length && <span className="small muted">{tr("Không có phần mềm nào khớp.")}</span>}
+      {names.map((n) => <label key={n} className={`row soft ${pick === n ? "sel" : ""}`} style={{ cursor: "pointer" }}>
+        <input type="radio" name="soft" checked={pick === n} onChange={() => setPick(n)} />
+        <span className="grow">{n}</span><span className="small faint">{tr("{0} máy", by.get(n)!.length)}</span></label>)}
+    </div>
+    <span className="hint">{tr("Phần mềm được gỡ im lặng bằng quyền quản trị. Một số bộ gỡ (.exe) không hỗ trợ gỡ im lặng: khi đó lệnh hết giờ sau 15 phút và cần gỡ bằng tay.")}</span>
+  </Modal>;
 }
 
 const Row = memo(function Row({ s, sel, cur, onOpen, onToggle }: {

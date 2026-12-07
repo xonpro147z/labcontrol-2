@@ -185,6 +185,7 @@ Mục **Quản lý máy** ở thanh bên trái:
 - Bảng mọi máy: trạng thái, hệ điều hành, CPU, RAM, ổ đĩa hệ thống, phiên bản LabControl, **cảnh báo**. Thông tin tự làm mới mỗi phút; máy tắt vẫn giữ thông tin lần cuối.
 - Nút **Cập nhật LabControl**, **Cài phần mềm…**, **Chạy lệnh…** cho các máy đang chọn (không chọn = cả lớp).
 - Bấm vào một máy để xem chi tiết, cảnh báo và **phần mềm đã cài**; bấm **Gỡ** để gỡ phần mềm đó (trên máy này, hoặc cả các máy đang chọn).
+- Nút **Gỡ phần mềm…**: gom danh sách phần mềm của các máy đang chọn (không chọn = cả lớp), chọn một phần mềm rồi gỡ trên mọi máy có nó. Cài / gỡ phần mềm cần máy học sinh bản 3.6.0 / 3.7.0 trở lên.
 - Cảnh báo và lý do máy ngoại tuyến:
   - Ổ đĩa hệ thống gần đầy (dưới 2 GB hoặc dưới 5%), RAM gần hết.
   - LabControl trên máy bị tắt bất thường (crash, tắt bằng Task Manager).

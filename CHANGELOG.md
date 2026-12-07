@@ -2,6 +2,19 @@
 
 Định dạng theo [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/), đánh số phiên bản theo [SemVer](https://semver.org/lang/vi/).
 
+## [3.7.2] – 2026-12-07
+### Sửa lỗi
+- **Gửi file lớn cho cả lớp làm nhiều máy mất kết nối** (vd 192 MB: 4 máy nhận được, các máy khác mất kết nối rồi hiện lại):
+  file dữ liệu chiếm hết hàng đợi nên lệnh hỏi trạng thái không tới được máy học sinh. Nay chỉ gửi cho 4 máy một lúc và luôn chừa chỗ
+  cho lệnh thường. Áp dụng cho gửi file, cài phần mềm và cập nhật LabControl.
+- **Máy học sinh mất kết nối rồi nối lại liên tục** khi máy giáo viên có hai địa chỉ IP (dây mạng + Wi-Fi, hoặc dùng --teacher-ip):
+  máy học sinh nối hai lần và hai phiên đá nhau ra. Nay chỉ nối một lần cho mỗi máy giáo viên (cần cập nhật máy học sinh).
+- Chạy lệnh / cài phần mềm: lệnh xong quá nhanh thì cửa sổ kết quả cứ hiện "đang chạy". Nay luôn hiện đủ kết quả.
+- Máy học sinh dùng bản cũ không hiểu lệnh cài / gỡ: nay báo ngay "cần cập nhật" thay vì chờ mãi.
+
+### Thêm
+- Nút **Gỡ phần mềm…** trên trang Quản lý máy: gom danh sách phần mềm của các máy, chọn một phần mềm, gỡ trên mọi máy có nó.
+
 ## [3.7.1] – 2026-12-07
 ### Sửa lỗi
 - Trang Quản lý máy bị chậm, giật: ảnh thu nhỏ của cả lớp làm vẽ lại toàn trang liên tục.
