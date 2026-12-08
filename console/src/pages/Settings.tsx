@@ -96,6 +96,8 @@ export function SettingsModal({ initial, onClose }: { initial: string; onClose: 
                 <button className="btn" onClick={() => up({ room_password: randomPw() })}><RefreshCw size={14} />{tr("Tạo mới")}</button></div>
               <span className="hint">{tr("Máy học sinh dùng mật khẩu này để ghép với máy giáo viên")}{" "}<b>{tr("lần đầu")}</b>{tr(". Sau đó máy tự vào lớp, kể cả khi bạn đổi mật khẩu.")}
                 {pwChanged && tr(" Khi lưu, mật khẩu mới sẽ được gửi tới các máy đang trực tuyến.")}</span></div>
+            <Switch checked={s.view_notice !== false} onChange={(v) => up({ view_notice: v })} label={tr("Báo cho học sinh khi bị xem hoặc điều khiển")}
+                    hint={tr("Máy học sinh hiện dòng “Giáo viên đang xem màn hình của bạn” khi giáo viên mở xem lớn, điều khiển hoặc chiếu màn hình máy đó cho cả lớp. Nên bật để minh bạch với học sinh.")} />
             <Switch checked={s.accept_new} onChange={(v) => up({ accept_new: v })} label={tr("Nhận máy mới bằng mật khẩu phòng")}
                     hint={tr("Tắt khi đã đủ máy, để không ai ghép thêm máy lạ vào lớp.")} />
             <div className="field"><label>{tr("Địa chỉ máy giáo viên")}</label>

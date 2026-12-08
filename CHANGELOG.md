@@ -2,6 +2,30 @@
 
 Định dạng theo [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/), đánh số phiên bản theo [SemVer](https://semver.org/lang/vi/).
 
+## [3.7.3] – chưa phát hành (bản kiểm định cho Windows 10/11, 48+ máy)
+### Sửa lỗi – an toàn dữ liệu (P0)
+- **Đóng băng xóa mất bài làm trong thư mục con mới**: thư mục BaiLam / TuGiaoVien nằm trong một thư mục cha tạo sau khi chụp bản mẫu
+  bị xóa khi trả máy về bản mẫu. Nay giữ BaiLam / TuGiaoVien ở mọi cấp.
+- **Đóng băng với bản mẫu chưa đầy đủ**: ổ đầy, mất điện, file bị khóa hay thiếu quyền khi chụp bản mẫu vẫn bật đóng băng với bản mẫu thiếu,
+  lần khởi động sau học sinh mất dữ liệu. Nay chụp vào thư mục tạm, kiểm tra dung lượng trước, chỉ thay bản mẫu và bật khi không có lỗi nào;
+  lỗi thì giữ nguyên và thử lại lần khởi động sau. Bản mẫu bị mất thì không xóa gì.
+- Đóng băng nhận đúng tài khoản Windows theo SID, đọc đường dẫn hồ sơ từ ProfileList, từ chối tài khoản quản trị (kiểm tra thật bằng nhóm
+  S-1-5-32-544, không theo tên). Linux: từ chối root và nhóm sudo/admin/wheel. Bản mẫu chỉ quản trị đọc được.
+- **Cập nhật Agent hỏng thì không khôi phục được**: khi file .old đang bị khóa, bản cũ được đổi sang tên khác nhưng khôi phục lại tìm .old.
+  Nay nhớ đúng file sao lưu, kiểm tra SHA-256 sau khi chép và khôi phục khi sai.
+### Sửa lỗi (P1)
+- File gửi xong quá nhanh (trước khi giao diện kịp ghi nhận) thì cứ hiện "đang gửi".
+- Lỗi khi khởi động giao diện (đăng ký sự kiện thất bại) làm Console trắng màn hình: nay hiện lỗi và nút **Thử lại**, không đăng ký trùng.
+- Lưu cài đặt thất bại (vd đổi nền tối) không báo gì: nay báo lỗi.
+- Đặt quyền thư mục trên Windows (icacls) thất bại mà không ghi nhận: nay kiểm tra mã thoát và ghi log.
+- Máy giáo viên có nhiều card mạng chỉ hiện một địa chỉ IP: nay liệt kê mọi địa chỉ IPv4 dùng được (bỏ card ảo, loopback).
+- **Trắc nghiệm**: máy học sinh rớt mạng đúng lúc phát đề không bao giờ nhận được đề. Nay máy rớt mạng dưới 2 phút vẫn được tính và nhận đề ngay khi nối lại.
+### Thêm
+- Tùy chọn **Báo cho học sinh khi bị xem hoặc điều khiển** (Cài đặt › Phòng máy, mặc định bật).
+- Kiểm thử Windows x64 chạy tay trên GitHub Actions (`windows-test.yml`), công cụ giả lập nhiều máy học sinh `sim_agents` để kiểm thử tải.
+### Hiệu năng
+- Bộ nhớ kết quả chạy lệnh có giới hạn (50 lệnh, 30 phút); xóa ảnh thu nhỏ khi xóa máy.
+
 ## [3.7.2] – 2026-12-07
 ### Sửa lỗi
 - **Gửi file lớn cho cả lớp làm nhiều máy mất kết nối** (vd 192 MB: 4 máy nhận được, các máy khác mất kết nối rồi hiện lại):

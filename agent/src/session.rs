@@ -226,7 +226,8 @@ async fn handle(
                 }
             });
         }
-        Ctrl::StreamStart { width, fps, quality } => {
+        Ctrl::StreamStart { width, fps, quality, notice } => {
+            sh.ui.set_view_notice(notice);
             if stream_stop.is_none() {
                 sh.ui.viewer(1);
             }

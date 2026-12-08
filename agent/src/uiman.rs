@@ -11,6 +11,8 @@ struct State {
     want_lock: Option<String>,
     want_show: Option<bool>, // Some(toàn màn hình?)
     viewers: usize,
+    /// giáo viên chọn báo cho học sinh biết khi đang bị xem / điều khiển
+    view_notice: bool,
     lock: Option<Child>,
     view: Option<Child>,
     view_tx: Option<SyncSender<Vec<u8>>>,
@@ -139,8 +141,14 @@ impl UiMan {
             }
             _ => {}
         }
-        // Không hiện chỉ báo "Giáo viên đang xem màn hình" (giáo viên yêu cầu)
-        kill(&mut s.badge);
+        // chỉ báo "Giáo viên đang xem màn hình của bạn" (giáo viên có thể tắt trong Cài đặt)
+        if s.viewers > 0 && s.view_notice {
+            if !alive(&mut s.badge) {
+                s.badge = spawn_ui("badge", "", false, false);
+            }
+        } else {
+            kill(&mut s.badge);
+        }
         // dải "Đang thi"
         if s.want_exam {
             if !alive(&mut s.exam) {
@@ -239,6 +247,10 @@ impl UiMan {
 
     pub fn exam(&self) -> bool {
         self.0.lock().unwrap().want_exam
+    }
+
+    pub fn set_view_notice(&self, on: bool) {
+        self.0.lock().unwrap().view_notice = on;
     }
 
     pub fn lock(&self, msg: &str) {

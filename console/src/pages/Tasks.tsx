@@ -116,7 +116,7 @@ function Assignments({ online }: { online: string[] }) {
 }
 
 function QuizCard({ online }: { online: string[] }) {
-  const { quiz } = useStore();
+  const { quiz, students } = useStore();
   const [title, setTitle] = useState(tr("Kiểm tra 15 phút"));
   const [minutes, setMinutes] = useState(15);
   const [src, setSrc] = useState(SAMPLE);
@@ -136,7 +136,8 @@ function QuizCard({ online }: { online: string[] }) {
     if (parsed.errors.length) return toast(parsed.errors[0], "error");
     if (!online.length) return toast(tr("Chưa có máy nào trực tuyến"), "error");
     const q: Quiz = { id: "", title: title.trim() || tr("Trắc nghiệm"), minutes, questions: parsed.questions, shuffle_q: shuffleQ, shuffle_a: shuffleA };
-    try { const n = await api.quizStart(online, q); toast(tr("Đã phát đề cho {0} máy", n)); } catch (e) { toast(errText(e), "error"); }
+    try { const n = await api.quizStart([...students.keys()], q); // máy vừa rớt mạng vẫn được nhận đề khi nối lại (máy giáo viên tự lọc)
+ toast(tr("Đã phát đề cho {0} máy", n)); } catch (e) { toast(errText(e), "error"); }
   };
 
   return (

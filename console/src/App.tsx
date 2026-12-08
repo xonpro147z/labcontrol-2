@@ -4,7 +4,7 @@ import { glassLevel, resolveMode, themeStyle } from "./theme";
 import { useEffect, useState } from "react";
 import { ClipboardList, Heart, History, LayoutGrid, Monitor, Moon, Server, Settings as SettingsIcon, Sun } from "lucide-react";
 import { api, infos, notices, setSettingsLocal, startStore, useStore } from "./api";
-import { Spinner, toast, Toasts } from "./components/ui";
+import { Spinner, errText, toast, Toasts } from "./components/ui";
 import { Transfers } from "./components/Transfers";
 import { Classroom } from "./pages/Classroom";
 import { LogPage } from "./pages/Log";
@@ -18,10 +18,11 @@ export function App() {
   const [ready, setReady] = useState(false);
   const [page, setPage] = useState<Page>("class");
   const [settingsOpen, setSettingsOpen] = useState<string | null>(null);
+  const [loadErr, setLoadErr] = useState("");
   const { settings, pending, quiz } = useStore();
 
   useEffect(() => {
-    startStore().then(() => setReady(true)).catch((e) => { toast(String(e), "error"); setReady(true); });
+    startStore().then(() => setReady(true)).catch((e) => setLoadErr(errText(e)));
     const f = (t: string) => toast(t, "error");
     const g = (t: string) => toast(t);
     notices.add(f);
@@ -44,13 +45,17 @@ export function App() {
   useEffect(() => { api.setThumbs(page === "class").catch(() => {}); }, [page]);
   setLang(settings?.lang || "vi");
 
+  if (loadErr) return <div className="center col" style={{ gap: 12, padding: 24, textAlign: "center" }}>
+    <b>{tr("Không khởi động được LabControl")}</b><span className="small muted">{loadErr}</span>
+    <button className="btn primary" onClick={() => { setLoadErr(""); startStore().then(() => setReady(true)).catch((e) => setLoadErr(errText(e))); }}>{tr("Thử lại")}</button>
+  </div>;
   if (!ready) return <div className="center"><Spinner /></div>;
   const dark = resolveMode(settings, systemDark) === "dark";
   const toggleDark = async () => {
     if (!settings) return;
     const s = { ...settings, dark: !dark, theme_mode: dark ? "light" : "dark" };
     setSettingsLocal(s);
-    await api.setSettings(s).catch(() => {});
+    await api.setSettings(s).catch((e) => toast(tr("Không lưu được cài đặt: {0}", errText(e)), "error"));
   };
 
   return (

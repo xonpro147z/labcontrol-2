@@ -90,8 +90,17 @@ pub fn restrict(p: &std::path::Path) {
     }
     #[cfg(windows)]
     {
-        let _ = std::process::Command::new("icacls").arg(p)
-            .args(["/inheritance:r", "/grant:r", "*S-1-5-18:F", "*S-1-5-32-544:F"]).output();
+        use std::os::windows::process::CommandExt;
+        // thư mục: quyền được kế thừa xuống file bên trong; file: không dùng (OI)(CI)
+        let inh = if p.is_dir() { "(OI)(CI)" } else { "" };
+        match std::process::Command::new("icacls").arg(p)
+            .args(["/inheritance:r", "/grant:r", &format!("*S-1-5-18:{inh}F"), &format!("*S-1-5-32-544:{inh}F")])
+            .creation_flags(0x0800_0000).output() {
+            Ok(o) if o.status.success() => {}
+            Ok(o) => tracing::error!("Không đặt được quyền cho {} (icacls mã {:?}): {}", p.display(), o.status.code(),
+                                     String::from_utf8_lossy(&o.stdout).trim()),
+            Err(e) => tracing::error!("Không chạy được icacls cho {}: {e}", p.display()),
+        }
     }
 }
 
@@ -121,31 +130,104 @@ pub fn install_path() -> PathBuf {
     }
 }
 
-/// Chép chương trình `src` vào nơi cài. Bản đang chạy được đổi tên thành .old trước
+/// Chép chương trình `src` vào nơi cài. Bản đang chạy được đổi tên trước
 /// (Windows không cho ghi đè file đang chạy nhưng cho đổi tên).
 pub fn install_binary(src: &std::path::Path) -> Result<PathBuf> {
-    let dest = install_path();
+    install_binary_to(src, &install_path())
+}
+
+/// Cài `src` vào `dest`: kiểm tra mã băm sau khi chép, lỗi ở bất kỳ bước nào thì trả lại đúng bản cũ.
+pub fn install_binary_to(src: &std::path::Path, dest: &std::path::Path) -> Result<PathBuf> {
+    let want = lc_core::auth::sha256_hex(&std::fs::read(src).context("Không đọc được bản cập nhật")?);
     if let Some(d) = dest.parent() {
         std::fs::create_dir_all(d).context("Không tạo được thư mục cài đặt (cần quyền quản trị)")?;
     }
+    // đổi tên bản cũ; tên dự phòng nếu .old còn bị khóa (bản cập nhật trước vẫn đang chạy)
+    let mut backup: Option<PathBuf> = None;
     if dest.exists() {
         let mut old = dest.with_extension("old");
         if old.exists() && std::fs::remove_file(&old).is_err() {
-            // bản .old cũ vẫn đang chạy (vừa cập nhật lần trước): dùng tên khác
-            let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+            let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
             old = dest.with_extension(format!("old{t}"));
         }
-        std::fs::rename(&dest, &old).context("Không đổi tên được bản cũ")?;
+        std::fs::rename(dest, &old).context("Không đổi tên được bản cũ")?;
+        backup = Some(old);
     }
-    if let Err(e) = std::fs::copy(src, &dest) {
-        // trả lại bản cũ để máy vẫn chạy được
-        let _ = std::fs::rename(dest.with_extension("old"), &dest);
-        return Err(anyhow::anyhow!("Không chép được Agent vào thư mục cài đặt (cần quyền quản trị): {e}"));
+    let restore = |why: String| -> anyhow::Error {
+        let _ = std::fs::remove_file(dest); // bản chép dở
+        if let Some(b) = &backup {
+            if let Err(e) = std::fs::rename(b, dest) {
+                return anyhow::anyhow!("{why}. KHÔNG trả lại được bản cũ từ {}: {e}", b.display());
+            }
+        }
+        anyhow::anyhow!("{why}. Đã trả lại bản cũ")
+    };
+    if let Err(e) = std::fs::copy(src, dest) {
+        return Err(restore(format!("Không chép được Agent vào thư mục cài đặt (cần quyền quản trị): {e}")));
+    }
+    match std::fs::read(dest) {
+        Ok(d) if lc_core::auth::sha256_hex(&d) == want => {}
+        _ => return Err(restore("Bản vừa chép bị hỏng (mã băm không khớp)".into())),
     }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o755));
+        let _ = std::fs::set_permissions(dest, std::fs::Permissions::from_mode(0o755));
     }
-    Ok(dest)
+    Ok(dest.to_path_buf())
+}
+
+#[cfg(test)]
+mod install_tests {
+    use super::*;
+
+    fn dir(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("lc-install-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn installs_and_keeps_backup() {
+        let d = dir("ok");
+        let (src, dest) = (d.join("new.bin"), d.join("bin/agent.exe"));
+        std::fs::write(&src, "ban moi").unwrap();
+        std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        std::fs::write(&dest, "ban cu").unwrap();
+        install_binary_to(&src, &dest).unwrap();
+        assert_eq!(std::fs::read_to_string(&dest).unwrap(), "ban moi");
+        assert_eq!(std::fs::read_to_string(dest.with_extension("old")).unwrap(), "ban cu");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Chép thất bại (nguồn là thư mục) thì bản cũ phải còn nguyên ở đúng chỗ
+    #[test]
+    fn failed_copy_restores_old() {
+        let d = dir("fail");
+        let dest = d.join("agent.exe");
+        std::fs::write(&dest, "ban cu").unwrap();
+        let src = d.join("khong-co.bin");
+        assert!(install_binary_to(&src, &dest).is_err());
+        assert_eq!(std::fs::read_to_string(&dest).unwrap(), "ban cu");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Bản .old trước đó còn bị khóa (Windows: bản cập nhật trước vẫn đang chạy): sao lưu sang tên khác, không mất bản cũ
+    #[test]
+    fn locked_old_uses_other_backup_name() {
+        let d = dir("old");
+        let dest = d.join("agent.exe");
+        std::fs::write(&dest, "ban cu").unwrap();
+        std::fs::create_dir_all(dest.with_extension("old").join("x")).unwrap(); // remove_file thất bại như file đang khóa
+        let src = d.join("new.bin");
+        std::fs::write(&src, "ban moi").unwrap();
+        install_binary_to(&src, &dest).unwrap();
+        assert_eq!(std::fs::read_to_string(&dest).unwrap(), "ban moi");
+        let backups: Vec<String> = std::fs::read_dir(&d).unwrap().flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("agent.old") && e.path().is_file())
+            .map(|e| std::fs::read_to_string(e.path()).unwrap()).collect();
+        assert_eq!(backups, vec!["ban cu"]);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
 }

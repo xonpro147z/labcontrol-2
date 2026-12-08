@@ -1,6 +1,6 @@
 [package]
 name = "labcontrol-console"
-version = "3.7.2"
+version = "3.7.3"
 license = "AGPL-3.0-or-later"
 repository = "https://github.com/xonpro147z/labcontrol-2"
 description = "LabControl Console – máy giáo viên"
@@ -24,6 +24,7 @@ anyhow = "1"
 base64 = "0.22"
 ureq = { version = "2", default-features = false, features = ["tls", "native-certs", "json"] }
 lc-core = { path = "../../crates/lc-core" }
+sysinfo = { version = "0.33", default-features = false, features = ["network"] }
 
 [profile.release]
 lto = true

@@ -32,14 +32,31 @@ struct AppState {
     bundled: Vec<String>,
 }
 
-/// Địa chỉ IPv4 của máy giáo viên (để học sinh/kỹ thuật viên nhập tay khi mạng chặn tìm máy)
+/// Địa chỉ IPv4 của máy giáo viên trên mọi card mạng thật (dây, Wi-Fi), card có đường ra ngoài đứng đầu
 fn local_addresses() -> Vec<String> {
-    let mut v = Vec::new();
+    let mut v: Vec<String> = Vec::new();
     // mẹo: "nối" UDP tới một địa chỉ ngoài để biết card mạng chính (không gửi gói nào)
     if let Ok(s) = std::net::UdpSocket::bind("0.0.0.0:0") {
         if s.connect("10.255.255.255:9").is_ok() {
-            if let Ok(a) = s.local_addr() {
-                v.push(a.ip().to_string());
+            if let Ok(a) = s.local_addr().map(|a| a.ip()) {
+                if !a.is_unspecified() && !a.is_loopback() {
+                    v.push(a.to_string());
+                }
+            }
+        }
+    }
+    let virt = ["docker", "veth", "vethernet", "br-", "virbr", "vmnet", "vboxnet", "lxc", "podman", "cni", "flannel", "tailscale", "zt"];
+    for (name, n) in sysinfo::Networks::new_with_refreshed_list().iter() {
+        let low = name.to_lowercase();
+        if virt.iter().any(|p| low.starts_with(p)) || low.contains("virtualbox") || low.contains("vmware") || low.contains("hyper-v") {
+            continue;
+        }
+        for ip in n.ip_networks() {
+            if let std::net::IpAddr::V4(a) = ip.addr {
+                // bỏ loopback, 169.254.x.x (chưa nhận được IP), 0.0.0.0
+                if !a.is_loopback() && !a.is_link_local() && !a.is_unspecified() && !v.contains(&a.to_string()) {
+                    v.push(a.to_string());
+                }
             }
         }
     }
@@ -93,7 +110,10 @@ fn set_label(h: H<'_>, id: String, label: String) {
 
 /// Lệnh lớp học gửi tới nhiều máy. Chỉ chấp nhận các lệnh giáo viên được phép gửi.
 #[tauri::command]
-fn send_ctrl(h: H<'_>, ids: Vec<String>, msg: Ctrl) -> Result<usize, String> {
+fn send_ctrl(h: H<'_>, ids: Vec<String>, mut msg: Ctrl) -> Result<usize, String> {
+    if let Ctrl::StreamStart { notice, .. } = &mut msg {
+        *notice = h.settings().view_notice;
+    }
     match msg {
         Ctrl::Lock { .. } | Ctrl::Unlock | Ctrl::Message { .. } | Ctrl::OpenUrl { .. } | Ctrl::Power { .. }
         | Ctrl::StreamStart { .. } | Ctrl::StreamStop | Ctrl::CloseApp { .. } | Ctrl::RunApp { .. } => Ok(h.send_ctrl(&ids, &msg)),

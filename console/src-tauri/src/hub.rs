@@ -82,6 +82,8 @@ pub struct Settings {
     pub radius: String,
     /// Số cột của sơ đồ phòng
     pub seat_cols: u32,
+    /// Báo cho học sinh biết khi giáo viên đang xem / điều khiển màn hình
+    pub view_notice: bool,
 }
 
 impl Default for Settings {
@@ -96,7 +98,7 @@ impl Default for Settings {
             run_list: vec![],
             allow_list: ["scratch.mit.edu", "code.org", "studio.code.org"].iter().map(|s| s.to_string()).collect(),
             dark: false, glass: true, lang: "vi".into(), theme_mode: String::new(), accent: "#0a9d94".into(),
-            wallpaper: "aurora".into(), glass_level: 60, font_scale: 100, radius: "normal".into(), seat_cols: 6,
+            wallpaper: "aurora".into(), glass_level: 60, font_scale: 100, radius: "normal".into(), seat_cols: 6, view_notice: true,
         }
     }
 }
@@ -1307,9 +1309,12 @@ impl Hub {
             }
         }
         quiz.id = format!("tn{}", now_ms());
+        // máy trực tuyến + máy vừa rớt mạng (< 2 phút): máy rớt nhận đề ngay khi nối lại
+        let recent: std::collections::HashSet<String> = self.machines.lock().unwrap().iter()
+            .filter(|(_, m)| m.last_off > 0 && now_ms().saturating_sub(m.last_off) < 120_000).map(|(id, _)| id.clone()).collect();
         let map = self.students.lock().unwrap();
         let mut seed = now_ms();
-        let results = ids.iter().filter_map(|id| map.get(id)).filter(|s| s.online.load(Ordering::Relaxed)).map(|s| {
+        let results = ids.iter().filter_map(|id| map.get(id)).filter(|s| s.online.load(Ordering::Relaxed) || recent.contains(&s.id)).map(|s| {
             let i = s.info.read().unwrap();
             let n = quiz.questions.len();
             let mut order: Vec<usize> = (0..n).collect();
@@ -1451,7 +1456,7 @@ impl Hub {
     // -------------------------------------------------------------- trình chiếu màn hình giáo viên
     fn relay_stream(&self) -> Ctrl {
         let s = self.settings();
-        Ctrl::StreamStart { width: 1600, fps: s.show_fps.clamp(2, 20), quality: 70 }
+        Ctrl::StreamStart { width: 1600, fps: s.show_fps.clamp(2, 20), quality: 70, notice: s.view_notice }
     }
 
     /// Chiếu màn hình máy học sinh `source` cho các máy `ids` (máy nguồn không tự chiếu cho mình)

@@ -187,7 +187,8 @@ pub enum Ctrl {
     // ================= máy giáo viên → Agent =================
     GetThumb { width: u32, quality: u8 },
     GetStatus,
-    StreamStart { width: u32, fps: u32, quality: u8 },
+    /// `notice`: hiện dòng "Giáo viên đang xem màn hình của bạn" trên máy học sinh (minh bạch); máy giáo viên cũ không gửi = có hiện
+    StreamStart { width: u32, fps: u32, quality: u8, #[serde(default = "yes")] notice: bool },
     StreamStop,
     Input { ev: InputEv },
     Lock { message: String },
@@ -227,6 +228,10 @@ pub enum Ctrl {
     /// Đổi (hoặc xóa, nếu rỗng) mật khẩu phòng lưu trên máy học sinh. `sig` ký trên "password:<mật khẩu>".
     SetPairPassword { password: String, ts: u64, sig: String },
     Ping,
+}
+
+fn yes() -> bool {
+    true
 }
 
 pub async fn write_frame<W: AsyncWrite + Unpin>(w: &mut W, kind: u8, data: &[u8]) -> Result<()> {

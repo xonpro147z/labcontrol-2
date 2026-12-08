@@ -1,0 +1,88 @@
+# Kiểm thử tự động trên Windows x64 (chạy tay: Actions → Windows test → Run workflow).
+# Chỉ chạy kiểm thử, không đóng gói: bản build/phát hành vẫn do build.yml làm, nên không build trùng.
+# Mọi kiểm thử dùng thư mục tạm riêng; KHÔNG đóng băng / xóa dữ liệu trên hồ sơ Windows thật của runner.
+name: Windows test
+
+on:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: "agent\ncrates/lc-core\nconsole/src-tauri" }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: console/package-lock.json }
+
+      - name: Kiểm thử lc-core
+        shell: bash
+        continue-on-error: true
+        run: |
+          mkdir -p logs
+          cd crates/lc-core && cargo test 2>&1 | tee ../../logs/lc-core.log; exit ${PIPESTATUS[0]}
+
+      - name: Kiểm thử Agent (đóng băng, cập nhật, quyền tài khoản — trong thư mục tạm)
+        shell: bash
+        continue-on-error: true
+        run: cd agent && cargo test 2>&1 | tee ../logs/agent.log; exit ${PIPESTATUS[0]}
+
+      - name: Build công cụ giả lập (sim_agents, gia_lap_giao_vien)
+        shell: bash
+        continue-on-error: true
+        run: cd agent && cargo build --examples 2>&1 | tee ../logs/examples.log; exit ${PIPESTATUS[0]}
+
+      - name: Kiểm tra kiểu TypeScript + build giao diện Console
+        shell: bash
+        continue-on-error: true
+        run: cd console && npm ci && npx tsc -b && npx vite build 2>&1 | tee ../logs/frontend.log; exit ${PIPESTATUS[0]}
+
+      - name: Kiểm thử Console (Rust)
+        shell: bash
+        continue-on-error: true
+        run: cd console/src-tauri && cargo test 2>&1 | tee ../../logs/console.log; exit ${PIPESTATUS[0]}
+
+      - name: Báo cáo
+        if: always()
+        shell: bash
+        run: |
+          r=logs/BAO-CAO.md
+          echo "# Báo cáo kiểm thử Windows x64 — $(date -u +%F' '%TZ) — ${GITHUB_SHA::7}" > $r
+          echo "" >> $r
+          echo "| Phần | Passed | Failed | Ignored |" >> $r
+          echo "|---|---|---|---|" >> $r
+          for f in lc-core agent console; do
+            [ -f logs/$f.log ] || { echo "| $f | — | build lỗi / không chạy | — |" >> $r; continue; }
+            p=$(grep -o '[0-9]* passed' logs/$f.log | awk '{s+=$1} END{print s+0}')
+            x=$(grep -o '[0-9]* failed' logs/$f.log | awk '{s+=$1} END{print s+0}')
+            i=$(grep -o '[0-9]* ignored' logs/$f.log | awk '{s+=$1} END{print s+0}')
+            grep -q '^error' logs/$f.log && x="$x (+ lỗi biên dịch)"
+            echo "| $f | $p | $x | $i |" >> $r
+          done
+          for f in examples frontend; do
+            if [ -f logs/$f.log ] && ! grep -qE '^error|error TS' logs/$f.log; then s="OK"; else s="LỖI"; fi
+            echo "| build $f | $s | | |" >> $r
+          done
+          cat >> $r <<'EOF'
+
+          ## Cần kiểm thử thủ công (không thể chạy trên runner — KHÔNG tính là Passed)
+          - Đóng băng thật trên tài khoản học sinh (cần đăng nhập Windows + khởi động lại)
+          - Khóa màn hình, chặn phím, thông báo "đang xem" (cần màn hình tương tác)
+          - 48 máy thật: gửi file 192 MB, trình chiếu, thu bài, trắc nghiệm qua LAN và Wi-Fi
+          - Wake-on-LAN, tắt/khởi động lại máy
+          - Smart App Control / SmartScreen khi cài Agent
+          - Danh sách trắng web trên Chrome/Edge/Firefox thật (ghi HKLM)
+          EOF
+          cat $r >> $GITHUB_STEP_SUMMARY
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: windows-test-report, path: logs/ }
+
+      - name: Kết luận
+        if: always()
+        shell: bash
+        run: |
+          ! grep -qE '[1-9][0-9]* failed|^error|error TS' logs/*.log

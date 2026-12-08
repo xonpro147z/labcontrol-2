@@ -32,7 +32,7 @@ export interface Pending { id: string; name: string; user: string; ip: string; r
 export interface Settings {
   teacher_name: string; room: string; room_password: string; accept_new: boolean;
   thumb_seconds: number; thumb_width: number; show_fps: number; show_quality: number;
-  web_list: string[]; app_list: string[]; run_list: string[]; allow_list: string[]; dark: boolean; glass: boolean; seat_cols: number;
+  web_list: string[]; app_list: string[]; run_list: string[]; allow_list: string[]; dark: boolean; glass: boolean; seat_cols: number; view_notice?: boolean;
   lang: string; theme_mode: string; accent: string; wallpaper: string; glass_level: number; font_scale: number; radius: string;
 }
 export interface Policy { block_web: string[]; block_tools: boolean; block_apps: string[]; exam: boolean; mute?: boolean; allow_web?: string[] }
@@ -84,6 +84,9 @@ export const api = {
     const b = await invoke<SendBatch>("send_files", { ids, paths });
     const label = paths.length === 1 ? paths[0].split(/[\\/]/).pop()! : tr("{0} mục", paths.length);
     set({ transfers: [...snap.transfers, { ...b, label, done: 0, failed: 0, errors: [], started: Date.now() }] });
+    const early = earlyDone.get(b.batch) ?? [];
+    earlyDone.delete(b.batch);
+    early.forEach((p) => applyDone(snap.transfers.length - 1, p));
     return b;
   },
   startShow: (ids: string[], fullscreen: boolean) => invoke("start_show", { ids, fullscreen }),
@@ -159,8 +162,9 @@ export function onSoftware(f: (id: string, items: Software[]) => void) { softwar
 export interface ExecResult { id: number; student: string; ok: boolean; code: number; output: string }
 const execListeners = new Set<(r: ExecResult) => void>();
 /** Kết quả đã nhận theo lượt chạy: lệnh nhanh có thể xong trước khi cửa sổ kết quả kịp mở */
-const execSeen = new Map<number, ExecResult[]>();
-export function execResults(id: number) { return execSeen.get(id) ?? []; }
+const execSeen = new Map<number, { at: number; list: ExecResult[] }>();
+const EXEC_KEEP = 50, EXEC_TTL = 30 * 60_000;
+export function execResults(id: number) { return execSeen.get(id)?.list ?? []; }
 export function onExecResult(f: (r: ExecResult) => void) { execListeners.add(f); return () => { execListeners.delete(f); }; }
 
 export function dismissTransfer(batch: number) {
@@ -170,40 +174,22 @@ export function dismissTransfer(batch: number) {
 export const notices = new Set<(t: string) => void>();
 export const infos = new Set<(t: string) => void>();
 
-let started = false;
+let listening = false;
+/** Đăng ký sự kiện (một lần) rồi tải trạng thái. Lỗi thì gỡ sự kiện đã đăng ký và ném lỗi để giao diện cho thử lại. */
 export async function startStore() {
-  if (started) return;
-  started = true;
-  await listen<Student>("student", (e) => {
-    const m = new Map(snap.students);
-    const old = m.get(e.payload.id);
-    if (old && old.state !== e.payload.state) log(`${e.payload.info.name} ${e.payload.state === "online" ? tr("đã vào lớp") : tr("đã thoát")}`);
-    m.set(e.payload.id, e.payload); set({ students: m });
-  });
-  await listen<string>("student_removed", (e) => {
-    const m = new Map(snap.students); m.delete(e.payload); set({ students: m });
-  });
-  let thumbBatch: Map<string, string> | null = null;
-  await listen<{ id: string; jpeg: string }>("thumb", (e) => {
-    if (!thumbBatch) {
-      thumbBatch = new Map();
-      setTimeout(() => { const t = new Map(snap.thumbs); thumbBatch!.forEach((v, k) => t.set(k, v)); thumbBatch = null; set({ thumbs: t }); }, 200);
-    }
-    thumbBatch.set(e.payload.id, `data:image/jpeg;base64,${e.payload.jpeg}`);
-  });
-  await listen<{ id: string; status: Status }>("status", (e) => {
-    const s = snap.students.get(e.payload.id);
-    if (!s) return;
-    const m = new Map(snap.students); m.set(s.id, { ...s, status: e.payload.status }); set({ students: m });
-  });
-  await listen<{ id: string; jpeg: string }>("frame", (e) => {
-    const url = `data:image/jpeg;base64,${e.payload.jpeg}`;
-    frameListeners.forEach((f) => f(e.payload.id, url));
-  });
-  await listen<{ batch: number; student: string; name: string; ok: boolean; error: string }>("file_done", (e) => {
-    const p = e.payload;
-    const i = snap.transfers.findIndex((t) => t.batch === p.batch);
-    if (i < 0) return;
+  if (listening) return reload();
+  const uns: (() => void)[] = [];
+  const on = async <T,>(ev: string, f: (e: { payload: T }) => void) => { uns.push(await listen<T>(ev, f)); };
+  try {
+    await registerAll(on);
+    listening = true;
+  } catch (e) { uns.forEach((u) => u()); throw e; }
+  await reload();
+}
+
+type FileDone = { batch: number; student: string; name: string; ok: boolean; error: string };
+const earlyDone = new Map<number, FileDone[]>();
+function applyDone(i: number, p: FileDone) {
     const t = { ...snap.transfers[i] };
     if (p.ok) t.done++;
     else {
@@ -215,29 +201,67 @@ export async function startStore() {
     const list = [...snap.transfers]; list[i] = t;
     if (t.done + t.failed >= t.total) log(tr("Đã gửi “{0}” tới {1} máy: {2}/{3} file thành công", t.label, t.machines, t.done, t.total));
     set({ transfers: list });
+}
+
+async function registerAll(on: <T>(ev: string, f: (e: { payload: T }) => void) => Promise<void>) {
+  await on<Student>("student", (e) => {
+    const m = new Map(snap.students);
+    const old = m.get(e.payload.id);
+    if (old && old.state !== e.payload.state) log(`${e.payload.info.name} ${e.payload.state === "online" ? tr("đã vào lớp") : tr("đã thoát")}`);
+    m.set(e.payload.id, e.payload); set({ students: m });
   });
-  await listen<{ id: string; items: Software[] }>("software", (e) => softwareListeners.forEach((f) => f(e.payload.id, e.payload.items)));
-  await listen<ExecResult>("exec_result", (e) => {
+  await on<string>("student_removed", (e) => {
+    const m = new Map(snap.students); m.delete(e.payload);
+    const t = new Map(snap.thumbs); t.delete(e.payload);
+    set({ students: m, thumbs: t });
+  });
+  let thumbBatch: Map<string, string> | null = null;
+  await on<{ id: string; jpeg: string }>("thumb", (e) => {
+    if (!thumbBatch) {
+      thumbBatch = new Map();
+      setTimeout(() => { const t = new Map(snap.thumbs); thumbBatch!.forEach((v, k) => t.set(k, v)); thumbBatch = null; set({ thumbs: t }); }, 200);
+    }
+    thumbBatch.set(e.payload.id, `data:image/jpeg;base64,${e.payload.jpeg}`);
+  });
+  await on<{ id: string; status: Status }>("status", (e) => {
+    const s = snap.students.get(e.payload.id);
+    if (!s) return;
+    const m = new Map(snap.students); m.set(s.id, { ...s, status: e.payload.status }); set({ students: m });
+  });
+  await on<{ id: string; jpeg: string }>("frame", (e) => {
+    const url = `data:image/jpeg;base64,${e.payload.jpeg}`;
+    frameListeners.forEach((f) => f(e.payload.id, url));
+  });
+  await on<{ batch: number; student: string; name: string; ok: boolean; error: string }>("file_done", (e) => {
+    const p = e.payload;
+    const i = snap.transfers.findIndex((t) => t.batch === p.batch);
+    if (i < 0) { earlyDone.set(p.batch, [...(earlyDone.get(p.batch) ?? []), p]); return; } // lượt gửi chưa kịp ghi
+    applyDone(i, p);
+  });
+  await on<{ id: string; items: Software[] }>("software", (e) => softwareListeners.forEach((f) => f(e.payload.id, e.payload.items)));
+  await on<ExecResult>("exec_result", (e) => {
     const r = e.payload;
     if (!r.ok) log(`${snap.students.get(r.student)?.info.name ?? r.student}: ${tr("lệnh lỗi (mã {0})", r.code)} ${r.output.slice(-200)}`, "warn");
-    execSeen.set(r.id, [...(execSeen.get(r.id) ?? []), r]);
+    const now = Date.now();
+    execSeen.set(r.id, { at: now, list: [...(execSeen.get(r.id)?.list ?? []), r].slice(-500) });
+    for (const [k, v] of execSeen) if (now - v.at > EXEC_TTL) execSeen.delete(k);
+    while (execSeen.size > EXEC_KEEP) execSeen.delete(execSeen.keys().next().value!);
     execListeners.forEach((f) => f(r));
   });
-  await listen<string>("notice", (e) => { log(e.payload, "warn"); notices.forEach((f) => f(e.payload)); });
-  await listen<boolean>("show", (e) => set({ showing: e.payload }));
-  await listen<string>("info", (e) => { log(e.payload); infos.forEach((f) => f(e.payload)); });
-  await listen<UpdateInfo>("update", (e) => set({ update: e.payload }));
-  await listen<Pending[]>("pending", (e) => set({ pending: e.payload }));
-  await listen<{ policy: Policy; overrides: Record<string, Policy> }>("policy", (e) => set({ policy: e.payload.policy, overrides: e.payload.overrides }));
-  await listen<Task[]>("tasks", (e) => set({ tasks: e.payload }));
-  await listen<QuizRun>("quiz", (e) => set({ quiz: e.payload }));
-  await listen<{ task: string; student: string; name: string; done: boolean; files: number; error?: string }>("collect", (e) => {
+  await on<string>("notice", (e) => { log(e.payload, "warn"); notices.forEach((f) => f(e.payload)); });
+  await on<boolean>("show", (e) => set({ showing: e.payload }));
+  await on<string>("info", (e) => { log(e.payload); infos.forEach((f) => f(e.payload)); });
+  await on<UpdateInfo>("update", (e) => set({ update: e.payload }));
+  await on<Pending[]>("pending", (e) => set({ pending: e.payload }));
+  await on<{ policy: Policy; overrides: Record<string, Policy> }>("policy", (e) => set({ policy: e.payload.policy, overrides: e.payload.overrides }));
+  await on<Task[]>("tasks", (e) => set({ tasks: e.payload }));
+  await on<QuizRun>("quiz", (e) => set({ quiz: e.payload }));
+  await on<{ task: string; student: string; name: string; done: boolean; files: number; error?: string }>("collect", (e) => {
     const p = e.payload;
     const c = { ...snap.collects, [p.task]: { ...(snap.collects[p.task] || {}), [p.student]: { files: p.files, done: p.done, error: p.error } } };
     if (p.done) log(p.error ? tr("{0}: không nộp được bài ({1})", p.name, p.error) : tr("{0} đã nộp {1} file", p.name, p.files), p.error ? "warn" : "info");
     set({ collects: c });
   });
-  await reload();
 }
 
 export async function reload() {

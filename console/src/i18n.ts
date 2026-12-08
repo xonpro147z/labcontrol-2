@@ -578,5 +578,10 @@ const EN: Record<string, string> = {
   "Thôi điều khiển": "Stop controlling",
   "Điều khiển": "Control",
   "Tin nhắn gửi ": "Message to ",
-  "Đang nhận hình...": "Receiving the picture..."
+  "Đang nhận hình...": "Receiving the picture...",
+  "Không khởi động được LabControl": "LabControl could not start",
+  "Thử lại": "Try again",
+  "Không lưu được cài đặt: {0}": "Could not save settings: {0}",
+  "Báo cho học sinh khi bị xem hoặc điều khiển": "Tell students when their screen is viewed or controlled",
+  "Máy học sinh hiện dòng “Giáo viên đang xem màn hình của bạn” khi giáo viên mở xem lớn, điều khiển hoặc chiếu màn hình máy đó cho cả lớp. Nên bật để minh bạch với học sinh.": "The student machine shows “The teacher is viewing your screen” while the teacher views, controls or shows that screen to the class. Recommended for transparency."
 };

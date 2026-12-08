@@ -2170,7 +2170,7 @@ dependencies = [
 
 [[package]]
 name = "labcontrol-agent"
-version = "3.7.2"
+version = "3.7.3"
 dependencies = [
  "anyhow",
  "base64",
@@ -2183,6 +2183,7 @@ dependencies = [
  "open",
  "serde",
  "serde_json",
+ "sha2",
  "sysinfo",
  "tokio",
  "tokio-rustls",
