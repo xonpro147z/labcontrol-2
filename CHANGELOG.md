@@ -2,7 +2,7 @@
 
 Định dạng theo [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/), đánh số phiên bản theo [SemVer](https://semver.org/lang/vi/).
 
-## [3.7.3] – chưa phát hành (bản kiểm định cho Windows 10/11, 48+ máy)
+## [3.7.3] – 2026-12-11
 ### Sửa lỗi – an toàn dữ liệu (P0)
 - **Đóng băng xóa mất bài làm trong thư mục con mới**: thư mục BaiLam / TuGiaoVien nằm trong một thư mục cha tạo sau khi chụp bản mẫu
   bị xóa khi trả máy về bản mẫu. Nay giữ BaiLam / TuGiaoVien ở mọi cấp.
